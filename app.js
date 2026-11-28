@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 93;
+const APP_VERSION = 94;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1450,7 +1450,7 @@ function drawRange(el, a) {
   const tdec = sc.step < 1 ? 1 : 0;
   const L = Math.max(20, Math.max(...sc.ticks.map(t => fmt(t, tdec).length)) * 5.6 + 6), slot = (W - L - R) / n, plotH = H - T - Bm;
   const y = v => T + (sc.hi - v) / (sc.hi - sc.lo) * plotH, xc = i => L + slot * (i + 0.5), f1 = x => Math.round(x * 10) / 10;
-  const ax = xAxis(st.scale, 'bar', a.Bk), w = Math.max(2, slot * 0.62);
+  const ax = xAxis(st.scale, 'bar', a.Bk), w = Math.max(2, slot * (st.scale === 'day' || st.scale === 'month' ? 0.84 : 0.62)); // den a měsíc mají sloupce širší
   const dec = slot >= 22 ? 1 : 0, fs = slot >= 14 ? 9 : 8;
   let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc('Rozpětí teplot, ' + periodLabel(model.A.p).t)}">`;
   s += '<defs>' + tempGrad(y, 'gTR') + '<pattern id="hR" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="5" fill="#fff" fill-opacity="0.6"/></pattern></defs>';
