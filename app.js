@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 104;
+const APP_VERSION = 105;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1344,7 +1344,7 @@ function drawChart(el, o) {
   s += `<defs><linearGradient id="gA" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34E89E"/><stop offset="0.55" stop-color="#3EE6F2"/><stop offset="1" stop-color="#38BDF8"/></linearGradient>`
     + `<linearGradient id="gB" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FDBA74"/><stop offset="1" stop-color="#EA580C"/></linearGradient>`
     + `<linearGradient id="gL" gradientUnits="userSpaceOnUse" x1="0" y1="${T}" x2="0" y2="${H - Bm}"><stop offset="0" stop-color="#14C07C"/><stop offset="0.55" stop-color="#10BCD3"/><stop offset="1" stop-color="#1D8FE0"/></linearGradient>`
-    + HATCH_DEFS + FADE_DEFS + (o.tempColor ? tempGrad(y) : '') + `</defs>`;
+    + HATCH_DEFS + FADE_DEFS + (o.tempColor ? tempGrad(y) : '') + '<pattern id="hW" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="5" fill="#fff" fill-opacity="0.6"/></pattern>' + `</defs>`;
   if (o.type === 'bar') for (let i = 0; i < n; i += 2) s += `<rect x="${f1(L + slot * i)}" y="${T}" width="${f1(slot)}" height="${f1(plotH)}" fill="#F5F6F8"/>`;
   s += '<g font-size="10" fill="#4B5563" font-family="inherit">';
   for (const t of sc.ticks) {
@@ -1372,8 +1372,10 @@ function drawChart(el, o) {
         const ww = !two && o.partial && o.partial.i === i ? Math.max(1, w * o.partial.frac) : w;
         const op = se.opr && se.opr[i] && st.scale !== 'year' && st.scale !== 'max'; // měsíce a roky se nešrafují
         // neúplná data: jen obrys sloupce
-        if (se.neupl && se.neupl[i]) s += `<rect x="${f1(x + 0.6)}" y="${f1(top + 0.6)}" width="${f1(Math.max(0.5, ww - 1.2))}" height="${f1(Math.max(0.5, base - top - 1.2))}" rx="${Math.min(2, w / 3)}" fill="none" stroke="${k === 0 ? '#1D8FE0' : '#C2410C'}" stroke-width="1.2"/>`;
-        else s += `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(ww)}" height="${f1(base - top)}" rx="${Math.min(2, w / 3)}" fill="url(#${op ? 'h' : 'g'}${k === 0 ? 'A' : 'B'})"/>`;
+        if (se.neupl && se.neupl[i]) s += `<rect x="${f1(x + 0.6)}" y="${f1(top + 0.6)}" width="${f1(Math.max(0.5, ww - 1.2))}" height="${f1(Math.max(0.5, base - top - 1.2))}" rx="${Math.min(2, w / 3)}" fill="none" stroke="${k === 0 ? 'url(#gL)' : '#C2410C'}" stroke-width="1.2"/>`;
+        // barvy jako v grafu rozpětí: přechod podle výšky na ose, opravené / doplněné hodnoty bílým šrafováním
+        else if (k === 0) s += `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(ww)}" height="${f1(base - top)}" rx="${Math.min(2, w / 3)}" fill="url(#gL)"/>` + (op ? `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(ww)}" height="${f1(base - top)}" rx="${Math.min(2, w / 3)}" fill="url(#hW)"/>` : '');
+        else s += `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(ww)}" height="${f1(base - top)}" rx="${Math.min(2, w / 3)}" fill="url(#${op ? 'h' : 'g'}B)"/>`;
       });
     });
     if (lab) {
