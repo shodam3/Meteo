@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 101;
+const APP_VERSION = 102;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -66,7 +66,9 @@ const st = {
   sel: null
 };
 const saveView = () => LS.set('meteo.view', { scale: st.scale, v: st.v, mode: st.mode, modes: st.modes, charts: st.charts });
-const chartType = () => VARS[st.v].barOnly ? 'bar' : (st.charts[st.v] || VARS[st.v].chart);
+// v období Max mají teplota, rosný bod, vlhkost a tlak jen sloupcový graf (s rozpětím)
+const jenSloupce = () => VARS[st.v].barOnly || (st.scale === 'max' && ['temp', 'dew', 'hum', 'press'].includes(st.v));
+const chartType = () => jenSloupce() ? 'bar' : (st.charts[st.v] || VARS[st.v].chart);
 // u větru a nárazů WU jako minimum posílá okamžité hodnoty (téměř vždy 0), volba Min se proto nenabízí
 // volba Max / Min / Průměr se pamatuje pro každou veličinu zvlášť
 const curMode = () => { if (VARS[st.v].jen) return VARS[st.v].jen; const m = st.modes[st.v] || st.mode; return VARS[st.v].noMin && m === 'min' ? 'avg' : m; };
@@ -1470,7 +1472,7 @@ function drawRange(el, a) {
   const y = v => T + (sc.hi - v) / (sc.hi - sc.lo) * plotH, xc = i => L + slot * (i + 0.5), f1 = x => Math.round(x * 10) / 10;
   const ax = xAxis(st.scale, 'bar', a.Bk), w = Math.max(2, slot * 0.62);
   // popisky: s desetinou, jen když se vejdou; když se nevejdou ani celá čísla, popisky se vynechají
-  const fs = slot >= 14 ? 9 : 8, sir = (x, d) => fmt(x, d).length * fs * 0.56;
+  const fs = slot >= 14 ? 9 : 8, cis = (x, d) => x.toFixed(d).replace('.', ',').replace('-', '−'), sir = (x, d) => cis(x, d).length * fs * 0.56;
   let dec = Math.min(VV.dec, slot >= 22 ? 1 : 0);
   const nejsir = d => Math.max(0, ...V.flatMap(x => [x.hi, x.lo]).filter(x => x != null).map(x => sir(x, d)));
   while (dec > 0 && nejsir(dec) > slot * 0.98) dec--;
@@ -1516,12 +1518,12 @@ function drawRange(el, a) {
   if (jenKraj) { dec = Math.min(VV.dec, 1); }
   if (popisky || jenKraj) V.forEach((x, i) => {
     if (jenKraj) {
-      if (i === iMax) s += `<text x="${f1(Math.min(W - R - 12, Math.max(L + 12, xc(i))))}" y="${f1(y(x.hi) - 3)}" font-weight="600">${fmt(x.hi, dec)}</text>`;
-      if (i === iMin) s += `<text x="${f1(Math.min(W - R - 12, Math.max(L + 12, xc(i))))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}" font-weight="600">${fmt(x.lo, dec)}</text>`;
+      if (i === iMax) s += `<text x="${f1(Math.min(W - R - 12, Math.max(L + 12, xc(i))))}" y="${f1(y(x.hi) - 3)}" font-weight="600">${cis(x.hi, dec)}</text>`;
+      if (i === iMin) s += `<text x="${f1(Math.min(W - R - 12, Math.max(L + 12, xc(i))))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}" font-weight="600">${cis(x.lo, dec)}</text>`;
       return;
     }
-    if (x.hi != null) s += `<text x="${f1(xc(i))}" y="${f1(y(x.hi) - 3)}">${fmt(x.hi, dec)}</text>`;
-    if (x.lo != null) s += `<text x="${f1(xc(i))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}">${fmt(x.lo, dec)}</text>`;
+    if (x.hi != null) s += `<text x="${f1(xc(i))}" y="${f1(y(x.hi) - 3)}">${cis(x.hi, dec)}</text>`;
+    if (x.lo != null) s += `<text x="${f1(xc(i))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}">${cis(x.lo, dec)}</text>`;
   });
   s += '</g>';
   if (st.sel != null && st.sel < n) s += `<line x1="${f1(xc(st.sel))}" y1="${T}" x2="${f1(xc(st.sel))}" y2="${T + plotH}" stroke="#111827" stroke-width="1" stroke-opacity="0.5"/>`;
@@ -1699,7 +1701,7 @@ function renderControls() {
   for (const b of $('types').children) { const on = b.dataset.t === chartType(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   const V = VARS[st.v];
   $('modes').style.visibility = V.kind === 'sum' || (st.scale === 'day' && chartType() === 'line' && !V.jen) ? 'hidden' : '';
-  $('types').style.visibility = V.barOnly ? 'hidden' : '';
+  $('types').style.visibility = jenSloupce() ? 'hidden' : '';
   for (const b of $('modes').children) { const on = b.dataset.m === curMode(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.hidden = V.jen ? b.dataset.m !== V.jen : b.dataset.m === 'min' && !!V.noMin; }
   $('modes').className = 'seg small ' + (V.jen ? 's1' : V.noMin ? 's2m' : 's3'); // vítr a nárazy: jediné trvale stisknuté tlačítko
   const t = today();
@@ -1892,7 +1894,8 @@ function draw() {
     // u období Max je neúplný jen první rok měření a letošní rok
     const vals = bucketVals(Bk, st.v, curMode()), nu = Bk.map(b => b.k === 'y' ? rokNeuplny(b.y) && b.recs.length > 0 : b.k !== 'm' && b.recs.some(r => r.neupl && r.neupl[st.v] != null));
     neuplVals(Bk, vals, nu);
-    return { Bk, vals, neupl: nu, opr: Bk.map(b => b.recs.some(r => (r.opr && r.opr.includes(st.v)) || (r.dopl && r.dopl.includes(st.v)))) };
+    const bezUprav = st.v === 'rain' && st.scale !== 'day' && st.scale !== 'week'; // srážky: úpravy se značí jen u dne a týdne
+    return { Bk, vals, neupl: nu, opr: Bk.map(b => !bezUprav && b.recs.some(r => (r.opr && r.opr.includes(st.v)) || (r.dopl && r.dopl.includes(st.v)))) };
   };
   const a = mk(A), b = B ? mk(B) : null;
   if (st.scale === 'day' && chartType() === 'bar' && VARS[st.v].kind === 'max') { fineHours(a, A); if (b) fineHours(b, B); }
@@ -2030,7 +2033,7 @@ function oprPolozky(v, obdobi) {
     const zm = k.useky ? `chybné záznamy zvýšeny o ${cislo(k.o)} hPa` : k.o2 != null ? `${(k.o + k.o2) / 2 >= 0 ? 'zvýšen' : 'snížen'} plynule o ${cislo(k.o)} až ${cislo(k.o2)} hPa` : `${k.o >= 0 ? 'zvýšen' : 'snížen'} o ${cislo(k.o)} hPa`;
     out.push({ t: tms(od), h: `<b>Tlak ${esc(rozsah(od, dd))}</b> ${zm}. ${esc(k.popis || '')}` });
   }
-  if (v === 'rain') for (const k of o.srazky || []) {
+  if (v === 'rain' && (st.scale === 'day' || st.scale === 'week')) for (const k of o.srazky || []) {
     const od = k.den + ' ' + (k.od || '00:00');
     if (!prekryv(tms(od), tms(k.den + ' 23:59') + 59999)) continue;
     out.push({ t: tms(od), h: `<b>Srážky ${esc(cas(od))}</b> od této chvíle sníženy o ${fmt(k.mm, 1)} mm. ${esc(k.popis || k.pozn || '')}` });
@@ -2056,6 +2059,7 @@ function oprPolozky(v, obdobi) {
 }
 // roční přehled: jen které veličiny a ve kterých dnech jsou upravené nebo doplněné, bez podrobností
 function oprSouhrn(obdobi) {
+  if (st.v === 'rain') return []; // srážky: v ročním přehledu a v období Max se úpravy neuvádějí
   const o = opravy || {}, upr = {}, dop = {};
   const S = obdobi.map(p => [ymd(p.s), ymd(p.e)]), uvnitr = d => S.some(([a, b]) => d >= a && d < b);
   const pridej = (M, v, d) => { if (!VARS[v] || !uvnitr(d)) return; (M[v] = M[v] || new Set()).add(d); };
