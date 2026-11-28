@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 102;
+const APP_VERSION = 103;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1903,7 +1903,7 @@ function draw() {
   if (st.sel != null && !(st.scale === 'day' && chartType() === 'line') && st.sel >= Math.max(a.Bk.length, b ? b.Bk.length : 0)) st.sel = null;
   const o = chartOpts(a, b);
   current = { a, b, fc: o.fc || null, fineO: o.fine ? o : null, geo: o.fine ? drawFine($('chart'), o) : drawChart($('chart'), o) };
-  // pod sloupcovým grafem teploty ještě graf rozpětí (zatím bez srovnání)
+  // nad sloupcovým grafem ještě graf rozpětí (zatím bez srovnání)
   drawRange2();
   renderFcBar(); renderInfo(); renderSummary();
 }
