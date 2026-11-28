@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 109;
+const APP_VERSION = 110;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1958,7 +1958,8 @@ function fcTableHtml(fc, Bk, v, title) {
 
 function renderInfo() {
   const el = $('info'), c = current, V = VARS[st.v];
-  if (!c || !c.geo || st.sel == null) { el.innerHTML = '<span class="hint">Podržte prst na grafu a posouváním zobrazíte hodnoty · rychlým přejetím do strany změníte období</span>'; return; }
+  // bez vybrané hodnoty: u čárového grafu nápověda, u sloupcového nic (v období Max pravidlo pro neúplné roky)
+  if (!c || !c.geo || st.sel == null) { el.innerHTML = chartType() !== 'bar' ? '<span class="hint">Podržte prst na grafu a posouváním zobrazíte hodnoty · rychlým přejetím do strany změníte období</span>' : st.scale === 'max' ? '<span class="hint">Rok je neúplný (obrys sloupce), když v něm data chybí nebo jsou neúplná ve více než 5 % dnů; první rok měření a letošní rok vždy.</span>' : ''; return; }
   if (c.geo.fine) {
     const fo = c.fineO, pa = nearestPt(fo.a, st.sel), pb = nearestPt(fo.b, st.sel);
     const val = p => p ? fmtU(p[1], V) : 'bez dat';
@@ -2125,7 +2126,7 @@ function neuplHtml() {
   const ico0 = '<svg width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="none" stroke="#1D8FE0" stroke-width="1.2"/></svg>';
   if (st.scale === 'max') {
     const R = current && current.a ? current.a.Bk.filter((b, i) => current.a.neupl[i]).map(b => rokNeuplny(b.y) ? bucketName(b, 'max') : `rok ${b.y} (${fmt(rokChybi(b) * 100, 1)} % dnů)`) : [];
-    return R.length ? `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico0}<span>${esc('Neúplné roky: ' + R.join(', '))}. ${st.v === 'rain' ? 'Jejich úhrn srážek není srovnatelný s ostatními roky.' : 'Průměr se z nich nepočítá.'} Rok je neúplný, když v něm data chybí nebo jsou neúplná ve více než 5 % dnů; první rok měření a letošní rok vždy.</span></p></div>` : '';
+    return R.length ? `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico0}<span>${esc('Neúplné roky: ' + R.join(', '))}. ${st.v === 'rain' ? 'Jejich úhrn srážek není srovnatelný s ostatními roky.' : 'Průměr se z nich nepočítá.'}</span></p></div>` : '';
   }
   const v = st.v, dny = [], hod = [];
   for (const X of [model.A, model.B]) if (X) {
