@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 99;
+const APP_VERSION = 100;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1747,7 +1747,7 @@ async function refresh() {
 }
 
 function extraVals(a, b) {
-  if (VARS[st.v].kind === 'sum') return null;
+  if (VARS[st.v].kind === 'sum' || VARS[st.v].jen) return null; // vítr a nárazy: osa jen ze zobrazených hodnot
   const out = [], noMin = VARS[st.v].noMin;
   for (const X of [a, b]) if (X) for (const x of X.vals) out.push(x.hi, noMin ? x.avg : x.lo);
   return out;
