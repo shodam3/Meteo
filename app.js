@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 91;
+const APP_VERSION = 92;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1442,7 +1442,7 @@ function drawChart(el, o) {
 function drawRange(el, a) {
   const n = a.Bk.length, V = a.vals.map(x => x || {}), all = [];
   V.forEach(x => { for (const k of ['hi', 'lo', 'avg']) if (x[k] != null) all.push(x[k]); });
-  if (!all.length) { el.innerHTML = ''; return; }
+  if (!all.length) { el.innerHTML = ''; return null; }
   const W = Math.max(260, Math.floor(el.clientWidth || 340)), H = 250, R = 4, Bm = 22, T = 14;
   // rezerva na popisky nad nejvyšším a pod nejnižším sloupcem
   const mn0 = Math.min(...all), mx0 = Math.max(...all), pad = (mx0 - mn0) * 0.1 + 0.5;
@@ -1489,8 +1489,16 @@ function drawRange(el, a) {
     if (x.hi != null) s += `<text x="${f1(xc(i))}" y="${f1(y(x.hi) - 3)}">${fmt(x.hi, dec)}</text>`;
     if (x.lo != null) s += `<text x="${f1(xc(i))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}">${fmt(x.lo, dec)}</text>`;
   });
-  s += '</g></svg>';
+  s += '</g>';
+  if (st.sel != null && st.sel < n) s += `<line x1="${f1(xc(st.sel))}" y1="${T}" x2="${f1(xc(st.sel))}" y2="${T + plotH}" stroke="#111827" stroke-width="1" stroke-opacity="0.5"/>`;
+  s += '</svg>';
   el.innerHTML = `<p class="note" style="margin:10px 0 2px">Rozpětí teplot: sloupec od minima do maxima, čára průměr</p>` + s;
+  return { L, slot, n };
+}
+function drawRange2() {
+  const el = $('chart2'); if (!el || !current) return;
+  if (chartType() === 'bar' && st.v === 'temp' && !current.b && !current.geo?.fine) current.geo2 = drawRange(el, current.a) || null;
+  else { el.innerHTML = ''; current.geo2 = null; }
 }
 // vyhlazení čáry monotónní kubickou křivkou (nepřekmitává přes naměřené hodnoty)
 function monoPath(P) {
@@ -1855,8 +1863,7 @@ function draw() {
   const o = chartOpts(a, b);
   current = { a, b, fc: o.fc || null, fineO: o.fine ? o : null, geo: o.fine ? drawFine($('chart'), o) : drawChart($('chart'), o) };
   // pod sloupcovým grafem teploty ještě graf rozpětí (zatím bez srovnání)
-  const r2el = $('chart2');
-  if (r2el) { if (chartType() === 'bar' && st.v === 'temp' && !b) drawRange(r2el, a); else r2el.innerHTML = ''; }
+  drawRange2();
   renderFcBar(); renderInfo(); renderSummary();
 }
 // při posouvání prstem se překresluje jen graf a řádek s hodnotami
@@ -1864,6 +1871,7 @@ function drawGraphOnly() {
   if (!current || !model) return;
   const o = chartOpts(current.a, current.b);
   current.fc = o.fc || null; current.fineO = o.fine ? o : null; current.geo = o.fine ? drawFine($('chart'), o) : drawChart($('chart'), o);
+  drawRange2();
   renderInfo();
 }
 function renderFcBar() {
@@ -2312,10 +2320,11 @@ function bindUI() {
     refresh();
   });
   // graf: podržení prstu = svislá čára s hodnotami, kterou lze posouvat; rychlé přejetí do strany = jiné období; klepnutí = skrýt čáru
-  const ch = $('chart'); let press = null, lastTouch = 0;
+  const vazGraf = (ch, gk) => {
+  let press = null, lastTouch = 0;
   const selectAt = x => {
-    if (!current || !current.geo) return;
-    const r = ch.getBoundingClientRect(), g = current.geo;
+    if (!current || !current[gk]) return;
+    const r = ch.getBoundingClientRect(), g = current[gk];
     if (g.fine) {
       let mi = Math.max(0, Math.min(1439, (x - r.left - g.L) / g.slot * 60));
       const fo = current.fineO, p = nearestPt(fo && fo.a, mi) || nearestPt(fo && fo.b, mi);
@@ -2357,6 +2366,9 @@ function bindUI() {
   ch.addEventListener('mousedown', e => { if (e.button === 0 && Date.now() - lastTouch > 1000) begin(e.clientX, e.clientY); });
   window.addEventListener('mousemove', e => { if (press) move(e.clientX, e.clientY, null); });
   window.addEventListener('mouseup', e => { if (press) end(e.clientX, e.clientY); });
+  };
+  vazGraf($('chart'), 'geo');
+  vazGraf($('chart2'), 'geo2');
   let rt = null; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(draw, 150); });
 
   // nastavení
