@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 110;
+const APP_VERSION = 111;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -765,7 +765,7 @@ function souhrnSkupiny(rows, o) {
   for (const [v, [ch, cl, ca]] of Object.entries(SUM_HLA)) {
     const hi = rows.map(r => r.g(ch)).filter(x => x != null), lo = rows.map(r => r.g(cl)).filter(x => x != null), av = rows.map(r => r.g(ca)).filter(x => x != null);
     if (!hi.length && !lo.length && !av.length) { z[v] = [null, null, null]; continue; }
-    z[v] = [hi.length ? r2(Math.max(...hi)) : null, lo.length ? r2(Math.min(...lo)) : null, av.length && av.length / o >= POKRYTI ? r2(av.reduce((a, b) => a + b, 0) / av.length) : null];
+    z[v] = [hi.length ? r2(Math.max(...hi)) : null, lo.length ? r2(Math.min(...lo)) : null, av.length && (av.length / o >= POKRYTI || v === 'wind') ? r2(av.reduce((a, b) => a + b, 0) / av.length) : null]; // vítr i z neúplných dat (stejně jako databáze)
     neupl(z, v, av.length, o);
   }
   const dr = rows.map(r => r.g('winddirAvg')).filter(x => x != null);
@@ -1867,7 +1867,7 @@ function chartOpts(a, b) {
 // probíhající období je ve sloupcovém grafu také neúplné
 function neuplVals(Bk, vals, nu) {
   const line = chartType() === 'line', mode = curMode();
-  if (VARS[st.v].kind === 'sum') return;
+  if (VARS[st.v].kind === 'sum' || VARS[st.v].jen) return; // vítr a nárazy: hodnota zůstává, neúplnost jen obrysem
   vals.forEach((x, i) => {
     if (!nu[i]) return;
     if (line && Bk[i].k === 'h') { vals[i] = { val: null, hi: null, lo: null, avg: null }; return; }
