@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 96;
+const APP_VERSION = 97;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -43,12 +43,13 @@ const VARS = {
   dew: { n: 'Rosný bod', u: '°C', dec: 1, kind: 'hla', chart: 'line' },
   hum: { n: 'Vlhkost', u: '%', dec: 0, kind: 'hla', chart: 'line', cap: 100 },
   press: { n: 'Tlak', u: 'hPa', dec: 1, kind: 'hla', chart: 'line' },
-  wind: { n: 'Vítr', u: 'km/h', dec: 1, kind: 'hla', chart: 'bar', zero: true, noMin: true },
-  gust: { n: 'Nárazy', u: 'km/h', dec: 1, kind: 'hla', chart: 'bar', zero: true, noMin: true },
+  // vítr jen průměr, nárazy jen maximum (bez volby režimu)
+  wind: { n: 'Vítr', u: 'km/h', dec: 1, kind: 'hla', chart: 'bar', zero: true, noMin: true, jen: 'avg' },
+  gust: { n: 'Nárazy', u: 'km/h', dec: 1, kind: 'hla', chart: 'bar', zero: true, noMin: true, jen: 'max' },
   rain: { n: 'Srážky', u: 'mm', dec: 1, kind: 'sum', chart: 'bar', zero: true },
-  // záření a UV: po hodinách maximum / minimum / průměr, po dnech a týdnech (měsíční a roční graf) jen maximum / průměr
-  solar: { n: 'Záření', u: 'W/m²', dec: 0, kind: 'hla', chart: 'bar', zero: true, barOnly: true, get noMin() { return st.scale === 'month' || st.scale === 'year'; } },
-  uv: { n: 'UV', u: '', dec: 1, kind: 'hla', chart: 'bar', zero: true, barOnly: true, get noMin() { return st.scale === 'month' || st.scale === 'year'; } }
+  // záření a UV: po hodinách maximum / minimum / průměr, v týdenním, měsíčním a ročním grafu jen maximum / průměr
+  solar: { n: 'Záření', u: 'W/m²', dec: 0, kind: 'hla', chart: 'bar', zero: true, barOnly: true, get noMin() { return st.scale === 'week' || st.scale === 'month' || st.scale === 'year'; } },
+  uv: { n: 'UV', u: '', dec: 1, kind: 'hla', chart: 'bar', zero: true, barOnly: true, get noMin() { return st.scale === 'week' || st.scale === 'month' || st.scale === 'year'; } }
 };
 
 // ---------- nastavení a stav ----------
@@ -68,7 +69,7 @@ const saveView = () => LS.set('meteo.view', { scale: st.scale, v: st.v, mode: st
 const chartType = () => VARS[st.v].barOnly ? 'bar' : (st.charts[st.v] || VARS[st.v].chart);
 // u větru a nárazů WU jako minimum posílá okamžité hodnoty (téměř vždy 0), volba Min se proto nenabízí
 // volba Max / Min / Průměr se pamatuje pro každou veličinu zvlášť
-const curMode = () => { const m = st.modes[st.v] || st.mode; return VARS[st.v].noMin && m === 'min' ? 'avg' : m; };
+const curMode = () => { if (VARS[st.v].jen) return VARS[st.v].jen; const m = st.modes[st.v] || st.mode; return VARS[st.v].noMin && m === 'min' ? 'avg' : m; };
 
 // ---------- úložiště v telefonu (IndexedDB) ----------
 const idb = {
@@ -1358,7 +1359,7 @@ function drawChart(el, o) {
       });
     });
     if (lab) {
-      s += '<g font-size="9" font-weight="600" fill="#A21CAF" font-family="inherit">';
+      s += '<g font-size="9" font-weight="600" fill="#1F2937" font-family="inherit">';
       o.series[0].vals.forEach((v, i) => {
         if (v == null || Number(v.toFixed(o.dec)) === 0) return; const top = f1(Math.min(y(v), base - 1) - 3);
         const lx = o.partial && o.partial.i === i ? xc(i) - slot * 0.39 + slot * 0.39 * o.partial.frac : xc(i);
@@ -1439,21 +1440,27 @@ function drawChart(el, o) {
 // graf rozpětí teploty: sloupec od minima do maxima v barvách teplotní stupnice (barva podle výšky na ose),
 // čára průměrů s body, nad sloupcem maximum a pod ním minimum; neúplná data jen obrysem a bez průměru,
 // opravené nebo doplněné hodnoty šrafované
+const RANGE_VARS = { temp: 'Rozpětí teplot', dew: 'Rozpětí rosného bodu', hum: 'Rozpětí vlhkosti', press: 'Rozpětí tlaku' };
 function drawRange(el, a) {
   const n = a.Bk.length, V = a.vals.map(x => x || {}), all = [];
   V.forEach(x => { for (const k of ['hi', 'lo', 'avg']) if (x[k] != null) all.push(x[k]); });
   if (!all.length) { el.innerHTML = ''; return null; }
-  const W = Math.max(260, Math.floor(el.clientWidth || 340)), H = 250, R = 4, Bm = 22, T = 14;
+  const W = Math.max(260, Math.floor(el.clientWidth || 340)), H = 250, R = 4, Bm = 22, T = 14, VV = VARS[st.v], tep = st.v === 'temp' || st.v === 'dew';
   // rezerva na popisky nad nejvyšším a pod nejnižším sloupcem
   const mn0 = Math.min(...all), mx0 = Math.max(...all), pad = (mx0 - mn0) * 0.1 + 0.5;
-  const sc = nice(mn0 - pad, mx0 + pad, false);
+  const sc = nice(mn0 - pad, VV.cap != null ? Math.min(VV.cap, mx0 + pad) : mx0 + pad, false, VV.cap);
   const tdec = sc.step < 1 ? 1 : 0;
   const L = Math.max(20, Math.max(...sc.ticks.map(t => fmt(t, tdec).length)) * 5.6 + 6), slot = (W - L - R) / n, plotH = H - T - Bm;
   const y = v => T + (sc.hi - v) / (sc.hi - sc.lo) * plotH, xc = i => L + slot * (i + 0.5), f1 = x => Math.round(x * 10) / 10;
   const ax = xAxis(st.scale, 'bar', a.Bk), w = Math.max(2, slot * 0.62);
-  const dec = slot >= 22 ? 1 : 0, fs = slot >= 14 ? 9 : 8;
-  let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc('Rozpětí teplot, ' + periodLabel(model.A.p).t)}">`;
-  s += '<defs>' + tempGrad(y, 'gTR') + '<pattern id="hR" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="5" fill="#fff" fill-opacity="0.6"/></pattern></defs>';
+  // popisky: s desetinou, jen když se vejdou; když se nevejdou ani celá čísla, popisky se vynechají
+  const fs = slot >= 14 ? 9 : 8, sir = (x, d) => fmt(x, d).length * fs * 0.56;
+  let dec = Math.min(VV.dec, slot >= 22 ? 1 : 0);
+  const nejsir = d => Math.max(0, ...V.flatMap(x => [x.hi, x.lo]).filter(x => x != null).map(x => sir(x, d)));
+  while (dec > 0 && nejsir(dec) > slot * 0.98) dec--;
+  const popisky = nejsir(dec) <= slot * 1.02;
+  let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc('Rozpětí: ' + VV.n + ', ' + periodLabel(model.A.p).t)}">`;
+  s += '<defs>' + (tep ? tempGrad(y, 'gTR') : `<linearGradient id="gTR" gradientUnits="userSpaceOnUse" x1="0" y1="${T}" x2="0" y2="${T + plotH}"><stop offset="0" stop-color="#14C07C"/><stop offset="0.55" stop-color="#10BCD3"/><stop offset="1" stop-color="#1D8FE0"/></linearGradient>`) + '<pattern id="hR" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="5" fill="#fff" fill-opacity="0.6"/></pattern></defs>';
   s += '<g font-size="10" fill="#4B5563" font-family="inherit">';
   for (const t of sc.ticks) {
     const yy = f1(y(t));
@@ -1486,19 +1493,19 @@ function drawRange(el, a) {
   V.forEach((x, i) => { if (x.avg != null) s += `<circle cx="${f1(xc(i))}" cy="${f1(y(x.avg))}" r="${rr}" fill="#334155"/>`; });
   // popisky maxim a minim
   s += `<g font-size="${fs}" fill="#374151" font-family="inherit" text-anchor="middle">`;
-  V.forEach((x, i) => {
+  if (popisky) V.forEach((x, i) => {
     if (x.hi != null) s += `<text x="${f1(xc(i))}" y="${f1(y(x.hi) - 3)}">${fmt(x.hi, dec)}</text>`;
     if (x.lo != null) s += `<text x="${f1(xc(i))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}">${fmt(x.lo, dec)}</text>`;
   });
   s += '</g>';
   if (st.sel != null && st.sel < n) s += `<line x1="${f1(xc(st.sel))}" y1="${T}" x2="${f1(xc(st.sel))}" y2="${T + plotH}" stroke="#111827" stroke-width="1" stroke-opacity="0.5"/>`;
   s += '</svg>';
-  el.innerHTML = `<p class="note" style="margin:10px 0 2px">Rozpětí teplot: sloupec od minima do maxima, čára průměr</p>` + s;
+  el.innerHTML = `<p class="note" style="margin:10px 0 2px">${RANGE_VARS[st.v]}: sloupec od minima do maxima, čára průměr</p>` + s;
   return { L, slot, n };
 }
 function drawRange2() {
   const el = $('chart2'); if (!el || !current) return;
-  if (chartType() === 'bar' && st.v === 'temp' && !current.b && !current.geo?.fine) current.geo2 = drawRange(el, current.a) || null;
+  if (chartType() === 'bar' && RANGE_VARS[st.v] && !current.b && !current.geo?.fine) current.geo2 = drawRange(el, current.a) || null;
   else { el.innerHTML = ''; current.geo2 = null; }
 }
 // vyhlazení čáry monotónní kubickou křivkou (nepřekmitává přes naměřené hodnoty)
@@ -1663,7 +1670,7 @@ function renderControls() {
   for (const b of $('scales').children) { const on = b.dataset.s === st.scale; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   for (const b of $('types').children) { const on = b.dataset.t === chartType(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   const V = VARS[st.v];
-  $('modes').style.visibility = V.kind === 'sum' || (st.scale === 'day' && chartType() === 'line') ? 'hidden' : '';
+  $('modes').style.visibility = V.kind === 'sum' || V.jen || (st.scale === 'day' && chartType() === 'line') ? 'hidden' : '';
   $('types').style.visibility = V.barOnly ? 'hidden' : '';
   for (const b of $('modes').children) { const on = b.dataset.m === curMode(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.hidden = b.dataset.m === 'min' && !!V.noMin; }
   $('modes').className = 'seg small ' + (V.noMin ? 's2m' : 's3');
@@ -1771,7 +1778,7 @@ function chartOpts(a, b) {
   const n = Math.max(a.Bk.length, b ? b.Bk.length : 0);
   const padTo = arr => { const r = arr.slice(); while (r.length < n) r.push(null); return r; };
   const ax = xAxis(st.scale, type, b && b.Bk.length > a.Bk.length ? b.Bk : a.Bk);
-  const series = [{ opr: padTo(a.opr || []), neupl: padTo(a.neupl || []), vals: padTo(a.vals.map(x => x.val)), band: !b && type === 'line' && V.kind === 'hla' && st.scale !== 'week' ? padTo(a.vals.map(x => x.hi == null ? null : [x.hi, V.noMin ? x.avg : x.lo])) : null }];
+  const series = [{ opr: padTo(a.opr || []), neupl: padTo(a.neupl || []), vals: padTo(a.vals.map(x => x.val)), band: !b && type === 'line' && V.kind === 'hla' && !V.jen && st.scale !== 'week' ? padTo(a.vals.map(x => x.hi == null ? null : [x.hi, V.noMin ? x.avg : x.lo])) : null }];
   if (b) series.push({ opr: padTo(b.opr || []), neupl: padTo(b.neupl || []), vals: padTo(b.vals.map(x => x.val)) });
   const wv = st.v === 'wind' || st.v === 'gust';
   const o = { type, n, series, icons: st.scale === 'day' && !b && !wv ? iconRow() : null, arrows: st.scale === 'day' && !b && wv ? windRow() : null, bft: st.v === 'wind', thin: st.v === 'wind' || st.v === 'gust', cap: V.cap, xEdge: !!ax.edge, extra: extraVals(a, b), zero: !!V.zero, dec: V.dec, xLabel: ax.lab, xLabX: ax.labX, xGrid: ax.grid, sel: st.sel, aria: `${V.n}, ${periodLabel(model.A.p).t}` };
@@ -1913,7 +1920,7 @@ function renderInfo() {
     const bk = X.Bk[i]; if (!bk) return '';
     const v = X.vals[i];
     let t = `<b>${esc(bucketName(bk, st.scale))}</b>: ${v.val == null ? 'bez dat' : fmtU(v.val, V)}`;
-    if (!st.cmp && V.kind === 'hla' && v.hi != null) t += ` <span class="muted">(max ${fmt(v.hi, V.dec)}${V.noMin ? '' : ' · min ' + fmt(v.lo, V.dec)} · prům. ${fmt(v.avg, V.dec)})</span>`;
+    if (!st.cmp && V.kind === 'hla' && !V.jen && v.hi != null) t += ` <span class="muted">(max ${fmt(v.hi, V.dec)}${V.noMin ? '' : ' · min ' + fmt(v.lo, V.dec)} · prům. ${fmt(v.avg, V.dec)})</span>`;
     return `<div class="il ${cls}">${t}</div>`;
   };
   const bk = c.a.Bk[i];
