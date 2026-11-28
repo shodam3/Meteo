@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 105;
+const APP_VERSION = 106;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -66,8 +66,8 @@ const st = {
   sel: null
 };
 const saveView = () => LS.set('meteo.view', { scale: st.scale, v: st.v, mode: st.mode, modes: st.modes, charts: st.charts });
-// v období Max mají teplota, rosný bod, vlhkost a tlak jen sloupcový graf (s rozpětím)
-const jenSloupce = () => VARS[st.v].barOnly || (st.scale === 'max' && ['temp', 'dew', 'hum', 'press'].includes(st.v));
+// v období Max jsou u všech veličin jen sloupcové grafy
+const jenSloupce = () => VARS[st.v].barOnly || st.scale === 'max';
 const chartType = () => jenSloupce() ? 'bar' : (st.charts[st.v] || VARS[st.v].chart);
 // u větru a nárazů WU jako minimum posílá okamžité hodnoty (téměř vždy 0), volba Min se proto nenabízí
 // volba Max / Min / Průměr se pamatuje pro každou veličinu zvlášť
