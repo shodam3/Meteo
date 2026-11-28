@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 97;
+const APP_VERSION = 98;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1221,9 +1221,9 @@ function summary(v, scale, hourly, daily) {
     }
   } else {
     const a = agg(fine, v);
-    items.push({ id: 'max', l: 'Maximum', val: a.hi, at: a.hiAt, cls: 'warm' });
+    if (!V.jen || V.jen === 'max') items.push({ id: 'max', l: 'Maximum', val: a.hi, at: a.hiAt, cls: 'warm' });
     if (V.kind === 'hla' && v !== 'wind' && v !== 'gust') items.push({ id: 'min', l: 'Minimum', val: a.lo, at: a.loAt, cls: 'cold' });
-    items.push({ id: 'avg', l: V.kind === 'max' ? (fine === hourly ? 'Průměr hod. maxim' : 'Průměr denních maxim') : 'Průměr', val: a.avg });
+    if (!V.jen || V.jen === 'avg') items.push({ id: 'avg', l: V.kind === 'max' ? (fine === hourly ? 'Průměr hod. maxim' : 'Průměr denních maxim') : 'Průměr', val: a.avg });
     if (v === 'temp' && scale !== 'day') {
       const fr = daily.filter(r => r.temp && r.temp[1] != null && r.temp[1] < 0).length;
       items.push({ id: 'frost', l: 'Dny s mrazem', val: daily.length ? fr : null, dec: 0, u: '', n: daily.length ? 'z ' + daily.length : '' });
@@ -1493,7 +1493,17 @@ function drawRange(el, a) {
   V.forEach((x, i) => { if (x.avg != null) s += `<circle cx="${f1(xc(i))}" cy="${f1(y(x.avg))}" r="${rr}" fill="#334155"/>`; });
   // popisky maxim a minim
   s += `<g font-size="${fs}" fill="#374151" font-family="inherit" text-anchor="middle">`;
-  if (popisky) V.forEach((x, i) => {
+  // u dne a měsíce (hustě vedle sebe) jen nejvyšší maximum a nejnižší minimum období
+  const jenKraj = st.scale === 'day' || st.scale === 'month';
+  let iMax = -1, iMin = -1;
+  V.forEach((x, i) => { if (x.hi != null && (iMax < 0 || x.hi > V[iMax].hi)) iMax = i; if (x.lo != null && (iMin < 0 || x.lo < V[iMin].lo)) iMin = i; });
+  if (jenKraj) { dec = Math.min(VV.dec, 1); }
+  if (popisky || jenKraj) V.forEach((x, i) => {
+    if (jenKraj) {
+      if (i === iMax) s += `<text x="${f1(Math.min(W - R - 12, Math.max(L + 12, xc(i))))}" y="${f1(y(x.hi) - 3)}" font-weight="600">${fmt(x.hi, dec)}</text>`;
+      if (i === iMin) s += `<text x="${f1(Math.min(W - R - 12, Math.max(L + 12, xc(i))))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}" font-weight="600">${fmt(x.lo, dec)}</text>`;
+      return;
+    }
     if (x.hi != null) s += `<text x="${f1(xc(i))}" y="${f1(y(x.hi) - 3)}">${fmt(x.hi, dec)}</text>`;
     if (x.lo != null) s += `<text x="${f1(xc(i))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}">${fmt(x.lo, dec)}</text>`;
   });
@@ -1670,10 +1680,10 @@ function renderControls() {
   for (const b of $('scales').children) { const on = b.dataset.s === st.scale; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   for (const b of $('types').children) { const on = b.dataset.t === chartType(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   const V = VARS[st.v];
-  $('modes').style.visibility = V.kind === 'sum' || V.jen || (st.scale === 'day' && chartType() === 'line') ? 'hidden' : '';
+  $('modes').style.visibility = V.kind === 'sum' || (st.scale === 'day' && chartType() === 'line' && !V.jen) ? 'hidden' : '';
   $('types').style.visibility = V.barOnly ? 'hidden' : '';
-  for (const b of $('modes').children) { const on = b.dataset.m === curMode(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.hidden = b.dataset.m === 'min' && !!V.noMin; }
-  $('modes').className = 'seg small ' + (V.noMin ? 's2m' : 's3');
+  for (const b of $('modes').children) { const on = b.dataset.m === curMode(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.hidden = V.jen ? b.dataset.m !== V.jen : b.dataset.m === 'min' && !!V.noMin; }
+  $('modes').className = 'seg small ' + (V.jen ? 's1' : V.noMin ? 's2m' : 's3'); // vítr a nárazy: jediné trvale stisknuté tlačítko
   const t = today();
   const navHtml = (which, anchor) => {
     const p = periodOf(st.scale, anchor), lb = periodLabel(p);
