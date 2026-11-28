@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 95;
+const APP_VERSION = 96;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1476,14 +1476,14 @@ function drawRange(el, a) {
       if (a.opr && a.opr[i] && a.Bk[i].k !== 'm') s += `<rect x="${f1(xx)}" y="${f1(top)}" width="${f1(w)}" height="${f1(bot - top)}" rx="${rx}" fill="url(#hR)"/>`; // měsíce v ročním grafu se nešrafují
     }
   });
-  // průměr (přerušený, kde chybí): tmavá čára s malými plnými tečkami; u dne a měsíce (hustší sloupce) slabší
+  // průměr (přerušený, kde chybí): tmavá čára s malými plnými tečkami; u dne a měsíce (hustší sloupce) tenčí
   const slaba = st.scale === 'day' || st.scale === 'month';
-  const lw = slaba ? 1.1 : 1.6, op = slaba ? 0.55 : 1, rr = slaba ? 1.4 : 2;
+  const lw = slaba ? 1.1 : 1.6, op = 1, rr = slaba ? 1.5 : 2;
   let seg = [];
   const kresli = () => { if (seg.length > 1) s += `<polyline points="${seg.map(p => p.join(',')).join(' ')}" fill="none" stroke="#334155" stroke-width="${lw}" stroke-opacity="${op}" stroke-linejoin="round"/>`; seg = []; };
   V.forEach((x, i) => { if (x.avg == null) { kresli(); return; } seg.push([f1(xc(i)), f1(y(x.avg))]); });
   kresli();
-  V.forEach((x, i) => { if (x.avg != null) s += `<circle cx="${f1(xc(i))}" cy="${f1(y(x.avg))}" r="${rr}" fill="#334155" fill-opacity="${slaba ? 0.75 : 1}"/>`; });
+  V.forEach((x, i) => { if (x.avg != null) s += `<circle cx="${f1(xc(i))}" cy="${f1(y(x.avg))}" r="${rr}" fill="#334155"/>`; });
   // popisky maxim a minim
   s += `<g font-size="${fs}" fill="#374151" font-family="inherit" text-anchor="middle">`;
   V.forEach((x, i) => {
