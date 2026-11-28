@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 107;
+const APP_VERSION = 108;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1844,22 +1844,7 @@ function chartOpts(a, b) {
       : cfg.lat == null ? 'Čekám na polohu stanice…' : 'Načítám předpověď…';
     return fo;
   }
-  // sloupec probíhající hodiny je úzký podle uplynulé části hodiny
-  if (st.scale === 'day' && type === 'bar' && !b && dayDiff(today(), st.anchor) === 0) {
-    let mi = null;
-    if (cur && String(cur.obsTimeLocal || '').startsWith(ymd(today()))) { const ct = String(cur.obsTimeLocal).slice(11, 16).split(':').map(Number); mi = ct[0] * 60 + ct[1]; }
-    if (mi == null) { const nw = new Date(); mi = nw.getHours() * 60 + nw.getMinutes(); }
-    o.partial = { i: Math.floor(mi / 60), frac: Math.max(0.08, (mi % 60) / 60) };
-  }
-  // probíhající den (týden, měsíc) nebo měsíc (rok) má sloupec široký podle uplynulé části
-  if (st.scale !== 'day' && type === 'bar' && !b) {
-    const t = today(), nw = new Date(), dayFrac = (nw.getHours() * 60 + nw.getMinutes()) / 1440;
-    const i = a.Bk.findIndex(k => k.k === 'd' ? k.d === ymd(t) : k.k === 'm' && k.m === ymd(t).slice(0, 7));
-    if (i >= 0) {
-      const dim = new Date(t.getFullYear(), t.getMonth() + 1, 0).getDate();
-      o.partial = { i, frac: Math.max(0.08, a.Bk[i].k === 'm' ? (t.getDate() - 1 + dayFrac) / dim : dayFrac) };
-    }
-  }
+  // probíhající hodina, den, měsíc či rok se ve sloupcovém grafu kreslí obrysem (označí se jako neúplné v draw)
   if (fcApplicable() && type === 'line') {
     o.fc = fcSeries(model.fc || {}, a.Bk, st.v);
     if (dayDiff(today(), st.anchor) === 0) { const nw = new Date(); o.now = nw.getHours() + nw.getMinutes() / 60; }
@@ -1878,7 +1863,8 @@ function chartOpts(a, b) {
 }
 // neúplná data (pokrytí pod 75 %): v čárovém grafu po hodinách mezera, jinak bez průměru (jen maximum a minimum);
 // ve sloupcovém grafu se průměr nekreslí a maximum / minimum je jen obrysem (drawChart podle neupl);
-// týden je neúplný, když má aspoň jeden neúplný den; měsíce v ročním sloupcovém grafu se neznačí
+// týden je neúplný, když má aspoň jeden neúplný den; měsíc v ročním sloupcovém grafu, když má neúplný nebo chybějící den;
+// probíhající období je ve sloupcovém grafu také neúplné
 function neuplVals(Bk, vals, nu) {
   const line = chartType() === 'line', mode = curMode();
   if (VARS[st.v].kind === 'sum') return;
@@ -1889,17 +1875,36 @@ function neuplVals(Bk, vals, nu) {
   });
 }
 const kumSrazky = () => st.v === 'rain' && chartType() === 'line' && ['week', 'month', 'year'].includes(st.scale);
+// probíhající hodina (den) nebo den (týden, měsíc)
+function probiha(b) {
+  const t = ymd(today());
+  if (b.k === 'h') return b.d === t && b.h === new Date().getHours();
+  return b.k === 'd' && b.d === t;
+}
+// měsíc je neúplný, když má některý den neúplná data, nebo když některý den chybí (od začátku měření do včerejška)
+function mesicNeuplny(b) {
+  if (b.recs.some(r => r.neupl && r.neupl[st.v] != null)) return true;
+  const a = parseYmd(b.m + '-01'), e = addMonths(a, 1), od = parseYmd(PRVNI_DEN()), t = today();
+  let ocek = 0; for (let d = a; d < e && d < t; d = addDays(d, 1)) if (d >= od) ocek++;
+  return new Set(b.recs.map(r => r.d)).size < ocek;
+}
 function draw() {
   if (!model) return;
   const { A, B } = model;
   const mk = X => {
     const Bk = buildBuckets(st.scale, chartType(), X.p); fillBuckets(Bk, X.h, X.d);
-    // u období Max je neúplný jen první rok měření a letošní rok
-    const vals = bucketVals(Bk, st.v, curMode()), nu = Bk.map(b => b.k === 'y' ? rokNeuplny(b.y) && b.recs.length > 0 : b.k !== 'm' && b.recs.some(r => r.neupl && r.neupl[st.v] != null));
+    // neúplné: u období Max první rok měření a letošní rok; měsíc s neúplným nebo chybějícím dnem;
+    // ve sloupcovém grafu (a grafu rozpětí) navíc probíhající hodina, den, měsíc či rok
+    const bar = chartType() === 'bar';
+    const vals = bucketVals(Bk, st.v, curMode()), nu = Bk.map(b => b.recs.length > 0 && (
+      b.k === 'y' ? rokNeuplny(b.y)
+      : b.k === 'm' ? (bar && (mesicNeuplny(b) || b.m === ymd(today()).slice(0, 7)))
+      : b.recs.some(r => r.neupl && r.neupl[st.v] != null) || (bar && probiha(b))));
     neuplVals(Bk, vals, nu);
     // čárový graf srážek je ve všech obdobích kumulativní (od začátku období), stejně jako u dne
     if (kumSrazky()) { let c = 0; for (const x of vals) if (x.val != null) { c += x.val; x.val = r2(c); } }
-    const bezUprav = st.v === 'rain' && st.scale !== 'day' && st.scale !== 'week'; // srážky: úpravy se značí jen u dne a týdne
+    // srážky: úpravy se značí jen u dne a týdne; v ročním grafu (čára i sloupce) a v Max se úpravy v grafu neznačí
+    const bezUprav = (st.v === 'rain' && st.scale !== 'day' && st.scale !== 'week') || st.scale === 'year' || st.scale === 'max';
     return { Bk, vals, neupl: nu, opr: Bk.map(b => !bezUprav && b.recs.some(r => (r.opr && r.opr.includes(st.v)) || (r.dopl && r.dopl.includes(st.v)))) };
   };
   const a = mk(A), b = B ? mk(B) : null;
