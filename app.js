@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 89;
+const APP_VERSION = 90;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1351,7 +1351,7 @@ function drawChart(el, o) {
         const top = Math.min(y(v), base - 1);
         const x = two ? (k === 0 ? xc(i) - w - 0.5 : xc(i) + 0.5) : xc(i) - w / 2;
         const ww = !two && o.partial && o.partial.i === i ? Math.max(1, w * o.partial.frac) : w;
-        const op = se.opr && se.opr[i];
+        const op = se.opr && se.opr[i] && st.scale !== 'year'; // měsíce v ročním grafu se nešrafují
         // neúplná data: jen obrys sloupce
         if (se.neupl && se.neupl[i]) s += `<rect x="${f1(x + 0.6)}" y="${f1(top + 0.6)}" width="${f1(Math.max(0.5, ww - 1.2))}" height="${f1(Math.max(0.5, base - top - 1.2))}" rx="${Math.min(2, w / 3)}" fill="none" stroke="${k === 0 ? '#1D8FE0' : '#C2410C'}" stroke-width="1.2"/>`;
         else s += `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(ww)}" height="${f1(base - top)}" rx="${Math.min(2, w / 3)}" fill="url(#${op ? 'h' : 'g'}${k === 0 ? 'A' : 'B'})"/>`;
