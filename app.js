@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 90;
+const APP_VERSION = 91;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -2024,7 +2024,7 @@ function oprSouhrn(obdobi) {
   }
   const dny = set => dnyText(set, new Set(obdobi.map(p => p.s.getFullYear())).size > 1);
   const out = [];
-  for (const v of VAR_ORDER) {
+  for (const v of [st.v]) { // jen zobrazená veličina
     const c = [];
     if (upr[v]) c.push('upraveno ' + dny(upr[v]));
     if (dop[v]) c.push('doplněno ' + dny(dop[v]));
