@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 103;
+const APP_VERSION = 104;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1886,6 +1886,7 @@ function neuplVals(Bk, vals, nu) {
     x.avg = null; if (mode === 'avg') x.val = null;
   });
 }
+const kumSrazky = () => st.v === 'rain' && chartType() === 'line' && ['week', 'month', 'year'].includes(st.scale);
 function draw() {
   if (!model) return;
   const { A, B } = model;
@@ -1894,6 +1895,8 @@ function draw() {
     // u období Max je neúplný jen první rok měření a letošní rok
     const vals = bucketVals(Bk, st.v, curMode()), nu = Bk.map(b => b.k === 'y' ? rokNeuplny(b.y) && b.recs.length > 0 : b.k !== 'm' && b.recs.some(r => r.neupl && r.neupl[st.v] != null));
     neuplVals(Bk, vals, nu);
+    // čárový graf srážek je ve všech obdobích kumulativní (od začátku období), stejně jako u dne
+    if (kumSrazky()) { let c = 0; for (const x of vals) if (x.val != null) { c += x.val; x.val = r2(c); } }
     const bezUprav = st.v === 'rain' && st.scale !== 'day' && st.scale !== 'week'; // srážky: úpravy se značí jen u dne a týdne
     return { Bk, vals, neupl: nu, opr: Bk.map(b => !bezUprav && b.recs.some(r => (r.opr && r.opr.includes(st.v)) || (r.dopl && r.dopl.includes(st.v)))) };
   };
@@ -1952,7 +1955,7 @@ function renderInfo() {
   const line = (X, cls) => {
     const bk = X.Bk[i]; if (!bk) return '';
     const v = X.vals[i];
-    let t = `<b>${esc(bucketName(bk, st.scale))}</b>: ${v.val == null ? 'bez dat' : fmtU(v.val, V)}`;
+    let t = `<b>${esc(bucketName(bk, st.scale))}</b>: ${v.val == null ? 'bez dat' : fmtU(v.val, V) + (kumSrazky() ? ` od začátku ${st.scale === 'week' ? 'týdne' : st.scale === 'month' ? 'měsíce' : 'roku'}` : '')}`;
     if (!st.cmp && V.kind === 'hla' && !V.jen && v.hi != null) t += ` <span class="muted">(max ${fmt(v.hi, V.dec)}${V.noMin ? '' : ' · min ' + fmt(v.lo, V.dec)} · prům. ${fmt(v.avg, V.dec)})</span>`;
     return `<div class="il ${cls}">${t}</div>`;
   };
