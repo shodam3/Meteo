@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 92;
+const APP_VERSION = 93;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1476,13 +1476,19 @@ function drawRange(el, a) {
       if (a.opr && a.opr[i] && a.Bk[i].k !== 'm') s += `<rect x="${f1(xx)}" y="${f1(top)}" width="${f1(w)}" height="${f1(bot - top)}" rx="${rx}" fill="url(#hR)"/>`; // měsíce v ročním grafu se nešrafují
     }
   });
-  // čára průměrů (přerušená, kde průměr chybí)
+  // průměr (přerušený, kde chybí): bílá vyhlazená čára s tmavým lemem, nebo tmavá čára s malými plnými tečkami
+  const bila = LS.get('meteo.rangeavg', 'bila') === 'bila';
   let seg = [];
-  const kresli = () => { if (seg.length > 1) s += `<polyline points="${seg.map(p => p.join(',')).join(' ')}" fill="none" stroke="#334155" stroke-width="1.6" stroke-linejoin="round"/>`; seg = []; };
-  V.forEach((x, i) => { if (x.avg == null) { kresli(); return; } seg.push([f1(xc(i)), f1(y(x.avg))]); });
+  const kresli = () => {
+    if (seg.length > 1) {
+      if (bila) { const d = monoPath(seg); s += `<path d="${d}" fill="none" stroke="#1F2937" stroke-width="3.2" stroke-opacity="0.55" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>`; }
+      else s += `<polyline points="${seg.map(p => p.map(f1).join(',')).join(' ')}" fill="none" stroke="#334155" stroke-width="1.6" stroke-linejoin="round"/>`;
+    }
+    seg = [];
+  };
+  V.forEach((x, i) => { if (x.avg == null) { kresli(); return; } seg.push([xc(i), y(x.avg)]); });
   kresli();
-  const r = slot >= 14 ? 2.6 : 2;
-  V.forEach((x, i) => { if (x.avg != null) s += `<circle cx="${f1(xc(i))}" cy="${f1(y(x.avg))}" r="${r}" fill="#fff" stroke="#334155" stroke-width="1.4"/>`; });
+  if (!bila) V.forEach((x, i) => { if (x.avg != null) s += `<circle cx="${f1(xc(i))}" cy="${f1(y(x.avg))}" r="${slot >= 14 ? 2 : 1.5}" fill="#334155"/>`; });
   // popisky maxim a minim
   s += `<g font-size="${fs}" fill="#374151" font-family="inherit" text-anchor="middle">`;
   V.forEach((x, i) => {
@@ -1492,7 +1498,8 @@ function drawRange(el, a) {
   s += '</g>';
   if (st.sel != null && st.sel < n) s += `<line x1="${f1(xc(st.sel))}" y1="${T}" x2="${f1(xc(st.sel))}" y2="${T + plotH}" stroke="#111827" stroke-width="1" stroke-opacity="0.5"/>`;
   s += '</svg>';
-  el.innerHTML = `<p class="note" style="margin:10px 0 2px">Rozpětí teplot: sloupec od minima do maxima, čára průměr</p>` + s;
+  const tl = (k, t) => `<button type="button" data-ra="${k}" style="border:1px solid ${LS.get('meteo.rangeavg', 'bila') === k ? '#334155' : '#D1D5DB'};background:${LS.get('meteo.rangeavg', 'bila') === k ? '#F3F4F6' : '#fff'};border-radius:10px;padding:1px 8px;font:inherit;font-size:11px;color:#374151;margin-left:4px">${t}</button>`;
+  el.innerHTML = `<p class="note" style="margin:10px 0 2px">Rozpětí teplot: sloupec od minima do maxima, čára průměr ${tl('bila', 'bílá čára')}${tl('tecky', 'tečky')}</p>` + s;
   return { L, slot, n };
 }
 function drawRange2() {
@@ -2353,7 +2360,7 @@ function bindUI() {
     if (!zoomed() && Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy) && dt < 800) { navigate('both', dx > 0 ? -1 : 1); return; }
     if (!p.moved && st.sel != null) { st.sel = null; drawGraphOnly(); }
   };
-  ch.addEventListener('touchstart', e => { lastTouch = Date.now(); const t = e.touches[0]; if (e.touches.length === 1) begin(t.clientX, t.clientY); else { clearTimeout(press && press.timer); press = null; } }, { passive: true });
+  ch.addEventListener('touchstart', e => { lastTouch = Date.now(); if (e.target.closest('button')) return; const t = e.touches[0]; if (e.touches.length === 1) begin(t.clientX, t.clientY); else { clearTimeout(press && press.timer); press = null; } }, { passive: true });
   ch.addEventListener('touchmove', e => { const t = e.touches[0]; move(t.clientX, t.clientY, e); }, { passive: false });
   ch.addEventListener('touchend', e => { lastTouch = Date.now(); const t = e.changedTouches[0]; end(t.clientX, t.clientY); });
   ch.addEventListener('touchcancel', () => { if (press) clearTimeout(press.timer); press = null; ch.classList.remove('scrub'); });
@@ -2363,12 +2370,14 @@ function bindUI() {
   if (window.visualViewport) window.visualViewport.addEventListener('resize', updZoom);
   ch.addEventListener('touchend', updZoom);
   // myš (počítač)
-  ch.addEventListener('mousedown', e => { if (e.button === 0 && Date.now() - lastTouch > 1000) begin(e.clientX, e.clientY); });
+  ch.addEventListener('mousedown', e => { if (e.button === 0 && Date.now() - lastTouch > 1000 && !e.target.closest('button')) begin(e.clientX, e.clientY); });
   window.addEventListener('mousemove', e => { if (press) move(e.clientX, e.clientY, null); });
   window.addEventListener('mouseup', e => { if (press) end(e.clientX, e.clientY); });
   };
   vazGraf($('chart'), 'geo');
   vazGraf($('chart2'), 'geo2');
+  // přepínač zobrazení průměru v grafu rozpětí (zkouška dvou variant)
+  $('chart2').addEventListener('click', e => { const t = e.target.closest('[data-ra]'); if (!t) return; LS.set('meteo.rangeavg', t.dataset.ra); drawRange2(); });
   let rt = null; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(draw, 150); });
 
   // nastavení
