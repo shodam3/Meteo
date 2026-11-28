@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 100;
+const APP_VERSION = 101;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -48,15 +48,15 @@ const VARS = {
   gust: { n: 'Nárazy', u: 'km/h', dec: 1, kind: 'hla', chart: 'bar', zero: true, noMin: true, jen: 'max' },
   rain: { n: 'Srážky', u: 'mm', dec: 1, kind: 'sum', chart: 'bar', zero: true },
   // záření a UV: po hodinách maximum / minimum / průměr, v týdenním, měsíčním a ročním grafu jen maximum / průměr
-  solar: { n: 'Záření', u: 'W/m²', dec: 0, kind: 'hla', chart: 'bar', zero: true, barOnly: true, get noMin() { return st.scale === 'week' || st.scale === 'month' || st.scale === 'year'; } },
-  uv: { n: 'UV', u: '', dec: 1, kind: 'hla', chart: 'bar', zero: true, barOnly: true, get noMin() { return st.scale === 'week' || st.scale === 'month' || st.scale === 'year'; } }
+  solar: { n: 'Záření', u: 'W/m²', dec: 0, kind: 'hla', chart: 'bar', zero: true, barOnly: true, get noMin() { return st.scale !== 'day'; } },
+  uv: { n: 'UV', u: '', dec: 1, kind: 'hla', chart: 'bar', zero: true, barOnly: true, get noMin() { return st.scale !== 'day'; } }
 };
 
 // ---------- nastavení a stav ----------
 let cfg = Object.assign({ station: '', wuKey: '', ghToken: '', ghRepo: 'meteo-data', ghOwner: '', ecoApp: '', ecoKey: '', ecoMac: '', ecoAlt: 500, ecoFrom: '2026-11-26' }, LS.get('meteo.cfg', {}));
 const saved = LS.get('meteo.view', {});
 const st = {
-  scale: ['day', 'week', 'month', 'year'].includes(saved.scale) ? saved.scale : 'week',
+  scale: ['day', 'week', 'month', 'year', 'max'].includes(saved.scale) ? saved.scale : 'week',
   v: VARS[saved.v] ? saved.v : 'temp',
   mode: ['max', 'min', 'avg'].includes(saved.mode) ? saved.mode : 'avg',
   modes: saved.modes || {},
@@ -1108,17 +1108,22 @@ function fcSeries(fc, Bk, v) {
 }
 
 // ---------- období ----------
+// období „Max“: celá doba měření po letech (od prvního dne v databázi)
+const PRVNI_DEN = () => (dbIndex && dbIndex.od) || '2014-07-13';
+const rokNeuplny = y => y === String(today().getFullYear()) || PRVNI_DEN() > y + '-01-01';
 function periodOf(scale, a) {
   let s, e;
   if (scale === 'day') { s = a; e = addDays(a, 1); }
   else if (scale === 'week') { s = addDays(a, -((a.getDay() + 6) % 7)); e = addDays(s, 7); }
   else if (scale === 'month') { s = new Date(a.getFullYear(), a.getMonth(), 1); e = addMonths(s, 1); }
+  else if (scale === 'max') { s = parseYmd(PRVNI_DEN()); e = addDays(today(), 1); }
   else { s = new Date(a.getFullYear(), 0, 1); e = new Date(a.getFullYear() + 1, 0, 1); }
   return { s, e, scale };
 }
 function clampDay(y, m, d) { return new Date(y, m, Math.min(d, new Date(y, m + 1, 0).getDate())); }
 function shift(scale, a, n) {
   if (scale === 'day') return addDays(a, n);
+  if (scale === 'max') return a;
   if (scale === 'week') return addDays(a, 7 * n);
   if (scale === 'month') { const t = new Date(a.getFullYear(), a.getMonth() + n, 1); return clampDay(t.getFullYear(), t.getMonth(), a.getDate()); }
   return clampDay(a.getFullYear() + n, a.getMonth(), a.getDate());
@@ -1140,6 +1145,7 @@ function periodLabel(p) {
       : s.getMonth() !== e.getMonth() ? `${s.getDate()}. ${s.getMonth() + 1}.` : `${s.getDate()}.`;
     return { t: `${a}–${e.getDate()}. ${e.getMonth() + 1}. ${e.getFullYear()}`, s: `${isoWeek(s)}. týden` };
   }
+  if (p.scale === 'max') return { t: `${s.getFullYear()}–${t.getFullYear()}`, s: `celá doba měření, od ${s.getDate()}. ${s.getMonth() + 1}. ${s.getFullYear()}` };
   if (p.scale === 'month') return { t: `${MONL[s.getMonth()]} ${s.getFullYear()}`, s: t >= s && t < p.e ? `zatím do ${t.getDate()}. ${t.getMonth() + 1}.` : '' };
   return { t: String(s.getFullYear()), s: t >= s && t < p.e ? `zatím do ${t.getDate()}. ${t.getMonth() + 1}.` : '' };
 }
@@ -1167,6 +1173,7 @@ function buildBuckets(scale, type, p) {
   const B = [], s = p.s;
   if (scale === 'day') for (let h = 0; h < 24; h++) B.push({ k: 'h', d: ymd(s), h });
   else if (scale === 'week' && type === 'line') for (let i = 0; i < 168; i++) B.push({ k: 'h', d: ymd(addDays(s, Math.floor(i / 24))), h: i % 24 });
+  else if (scale === 'max') for (let y = s.getFullYear(); y <= addDays(p.e, -1).getFullYear(); y++) B.push({ k: 'y', y: String(y) });
   else if (scale === 'year' && type === 'bar') for (let m = 0; m < 12; m++) B.push({ k: 'm', m: `${s.getFullYear()}-${pad(m + 1)}` });
   else if (scale === 'year') {
     // roční čárový graf po týdnech (pondělí–neděle, první a poslední týden oříznuté na daný rok)
@@ -1186,6 +1193,7 @@ function fillBuckets(B, hourly, daily) {
     if (b.k === 'h') { const r = hm.get(b.d + '|' + b.h); b.recs = r ? [r] : []; }
     else if (b.k === 'd') { const r = dm.get(b.d); b.recs = r ? [r] : []; }
     else if (b.k === 'w') b.recs = daily.filter(r => r.d >= b.d && r.d <= b.e);
+    else if (b.k === 'y') b.recs = daily.filter(r => r.d.startsWith(b.y));
     else b.recs = daily.filter(r => r.d.startsWith(b.m));
   }
 }
@@ -1201,6 +1209,7 @@ function fmtAt(r, scale) {
   if (!r) return '';
   const d = parseYmd(r.d), ds = `${DOW[d.getDay()]} ${d.getDate()}. ${d.getMonth() + 1}.`;
   if (r.h != null && (scale === 'day' || scale === 'week')) return scale === 'day' ? `v ${r.h}:00–${r.h + 1}:00` : `${ds} ${r.h}:00`;
+  if (scale === 'max') return `${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`;
   return scale === 'year' ? `${d.getDate()}. ${d.getMonth() + 1}.` : ds;
 }
 function summary(v, scale, hourly, daily) {
@@ -1208,7 +1217,14 @@ function summary(v, scale, hourly, daily) {
   const fine = (scale === 'day' || scale === 'week') ? hourly : daily;
   if (v === 'rain') {
     const tot = agg(daily, 'rain').sum;
-    if (scale === 'day') {
+    if (scale === 'max') {
+      // jen úplné roky (první rok měření a letošní rok se do ročních úhrnů nepočítají)
+      const roky = {}; for (const r of daily) if (r.rain != null && !rokNeuplny(r.d.slice(0, 4))) roky[r.d.slice(0, 4)] = (roky[r.d.slice(0, 4)] || 0) + r.rain;
+      const R = Object.entries(roky), mx = R.reduce((m, x) => !m || x[1] > m[1] ? x : m, null), a = agg(daily, 'rain');
+      items.push({ id: 'tot', l: 'Průměrný roční úhrn', val: R.length ? r2(R.reduce((t, x) => t + x[1], 0) / R.length) : null, cls: 'cold', n: R.length ? `z ${R.length} úplných let` : '' },
+        { id: 'wet', l: 'Nejvíce za rok', val: mx ? r2(mx[1]) : null, n: mx ? 'rok ' + mx[0] : '' },
+        { id: 'mx', l: 'Nejvíce za den', val: a.hi, at: a.hiAt });
+    } else if (scale === 'day') {
       const a = agg(hourly, 'rain'), wet = hourly.filter(r => r.rain >= 0.1).length;
       items.push({ id: 'tot', l: 'Úhrn', val: tot, cls: 'cold' },
         { id: 'wet', l: 'Hodin se srážkami', val: hourly.length ? wet : null, dec: 0, u: '', n: hourly.length ? 'z ' + hourly.length : '' },
@@ -1224,7 +1240,7 @@ function summary(v, scale, hourly, daily) {
     if (!V.jen || V.jen === 'max') items.push({ id: 'max', l: 'Maximum', val: a.hi, at: a.hiAt, cls: 'warm' });
     if (V.kind === 'hla' && !V.noMin) items.push({ id: 'min', l: 'Minimum', val: a.lo, at: a.loAt, cls: 'cold' });
     if (!V.jen || V.jen === 'avg') items.push({ id: 'avg', l: V.kind === 'max' ? (fine === hourly ? 'Průměr hod. maxim' : 'Průměr denních maxim') : 'Průměr', val: a.avg });
-    if (v === 'temp' && scale !== 'day') {
+    if (v === 'temp' && scale !== 'day' && scale !== 'max') {
       const fr = daily.filter(r => r.temp && r.temp[1] != null && r.temp[1] < 0).length;
       items.push({ id: 'frost', l: 'Dny s mrazem', val: daily.length ? fr : null, dec: 0, u: '', n: daily.length ? 'z ' + daily.length : '' });
     }
@@ -1352,7 +1368,7 @@ function drawChart(el, o) {
         const top = Math.min(y(v), base - 1);
         const x = two ? (k === 0 ? xc(i) - w - 0.5 : xc(i) + 0.5) : xc(i) - w / 2;
         const ww = !two && o.partial && o.partial.i === i ? Math.max(1, w * o.partial.frac) : w;
-        const op = se.opr && se.opr[i] && st.scale !== 'year'; // měsíce v ročním grafu se nešrafují
+        const op = se.opr && se.opr[i] && st.scale !== 'year' && st.scale !== 'max'; // měsíce a roky se nešrafují
         // neúplná data: jen obrys sloupce
         if (se.neupl && se.neupl[i]) s += `<rect x="${f1(x + 0.6)}" y="${f1(top + 0.6)}" width="${f1(Math.max(0.5, ww - 1.2))}" height="${f1(Math.max(0.5, base - top - 1.2))}" rx="${Math.min(2, w / 3)}" fill="none" stroke="${k === 0 ? '#1D8FE0' : '#C2410C'}" stroke-width="1.2"/>`;
         else s += `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(ww)}" height="${f1(base - top)}" rx="${Math.min(2, w / 3)}" fill="url(#${op ? 'h' : 'g'}${k === 0 ? 'A' : 'B'})"/>`;
@@ -1480,7 +1496,7 @@ function drawRange(el, a) {
     if (a.neupl && a.neupl[i]) s += `<rect x="${f1(xx + 0.6)}" y="${f1(top + 0.6)}" width="${f1(Math.max(0.5, w - 1.2))}" height="${f1(Math.max(0.5, bot - top - 1.2))}" rx="${rx}" fill="none" stroke="url(#gTR)" stroke-width="1.4"/>`;
     else {
       s += `<rect x="${f1(xx)}" y="${f1(top)}" width="${f1(w)}" height="${f1(bot - top)}" rx="${rx}" fill="url(#gTR)"/>`;
-      if (a.opr && a.opr[i] && a.Bk[i].k !== 'm') s += `<rect x="${f1(xx)}" y="${f1(top)}" width="${f1(w)}" height="${f1(bot - top)}" rx="${rx}" fill="url(#hR)"/>`; // měsíce v ročním grafu se nešrafují
+      if (a.opr && a.opr[i] && a.Bk[i].k !== 'm' && a.Bk[i].k !== 'y') s += `<rect x="${f1(xx)}" y="${f1(top)}" width="${f1(w)}" height="${f1(bot - top)}" rx="${rx}" fill="url(#hR)"/>`; // měsíce v ročním grafu se nešrafují
     }
   });
   // průměr (přerušený, kde chybí): tmavá čára s malými plnými tečkami; u dne a měsíce (hustší sloupce) tenčí
@@ -1643,6 +1659,7 @@ function xAxis(scale, type, B) {
   if (scale === 'day') return { lab: i => i % 3 === 0 ? i + 'h' : '', grid: i => i % 6 === 0 && i > 0, edge: true };
   if (scale === 'week' && type === 'line') return { lab: i => i % 24 === 12 && D(i) ? DOW[D(i).getDay()] : '', grid: i => i % 24 === 0 && i > 0 };
   if (scale === 'week') return { lab: i => D(i) ? DOW[D(i).getDay()] : '', grid: () => false };
+  if (scale === 'max') return { lab: i => B[i] && (B.length <= 9 || i % 2 === 0) ? B[i].y : '', grid: () => false };
   if (scale === 'month') return { lab: i => [0, 4, 9, 14, 19, 24, 29].includes(i) ? (i + 1) + '.' : '', grid: () => false };
   if (type === 'bar') return { lab: i => MON[i] || '', grid: () => false };
   if (B[0] && B[0].k === 'w') {
@@ -1668,6 +1685,7 @@ function bucketName(b, scale) {
   if (b.k === 'h') { const d = parseYmd(b.d); return (scale === 'day' ? '' : `${DOW[d.getDay()]} ${d.getDate()}. ${d.getMonth() + 1}. `) + `${b.h}:00–${b.h + 1}:00`; }
   if (b.k === 'd') { const d = parseYmd(b.d); return `${DOW[d.getDay()]} ${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`; }
   if (b.k === 'w') { const a = parseYmd(b.d), e = parseYmd(b.e); return `${isoWeek(a)}. týden · ${a.getDate()}. ${a.getMonth() + 1}.–${e.getDate()}. ${e.getMonth() + 1}. ${e.getFullYear()}`; }
+  if (b.k === 'y') return 'rok ' + b.y + (rokNeuplny(b.y) ? (b.y === String(today().getFullYear()) ? ' (zatím)' : ` (od ${parseYmd(PRVNI_DEN()).getDate()}. ${parseYmd(PRVNI_DEN()).getMonth() + 1}.)`) : '');
   const [y, m] = b.m.split('-'); return MONL[+m - 1] + ' ' + y;
 }
 
@@ -1687,6 +1705,7 @@ function renderControls() {
   const t = today();
   const navHtml = (which, anchor) => {
     const p = periodOf(st.scale, anchor), lb = periodLabel(p);
+    if (st.scale === 'max') return `<div class="nav"><span></span><div class="mid"><span class="t">${esc(lb.t)}</span><span class="s">${esc(lb.s)}</span></div><span></span></div>`;
     const nextDis = periodOf(st.scale, shift(st.scale, anchor, 1)).s > (which === 'a' ? maxDay() : t);
     const boxed = st.cmp ? ` boxed${which === 'b' ? ' b' : ''}` : '';
     const leg = st.cmp ? `<span class="leg${which === 'b' ? ' b' : ''}"></span>` : '';
@@ -1792,7 +1811,7 @@ function chartOpts(a, b) {
   if (b) series.push({ opr: padTo(b.opr || []), neupl: padTo(b.neupl || []), vals: padTo(b.vals.map(x => x.val)) });
   const wv = st.v === 'wind' || st.v === 'gust';
   const o = { type, n, series, icons: st.scale === 'day' && !b && !wv ? iconRow() : null, arrows: st.scale === 'day' && !b && wv ? windRow() : null, bft: st.v === 'wind', thin: st.v === 'wind' || st.v === 'gust', cap: V.cap, xEdge: !!ax.edge, extra: extraVals(a, b), zero: !!V.zero, dec: V.dec, xLabel: ax.lab, xLabX: ax.labX, xGrid: ax.grid, sel: st.sel, aria: `${V.n}, ${periodLabel(model.A.p).t}` };
-  if (!b && type === 'line') { o.area = st.scale === 'week' || (!!V.jen && (st.scale === 'month' || st.scale === 'year')); o.tempColor = st.v === 'temp'; }
+  if (!b && type === 'line') { o.area = st.scale === 'week' || (!!V.jen && (st.scale === 'month' || st.scale === 'year' || st.scale === 'max')); o.tempColor = st.v === 'temp'; }
   const cutAB = b ? Math.min(elapsedCut(model.A.p), elapsedCut(model.B.p)) : Infinity;
   if (b && isFinite(cutAB)) { const lb = b.Bk.length > a.Bk.length ? [b.Bk, model.B.p] : [a.Bk, model.A.p]; o.dimFrom = cutIndex(lb[0], lb[1], cutAB); }
   const future = st.scale === 'day' && !b && st.anchor > today();
@@ -1870,7 +1889,8 @@ function draw() {
   const { A, B } = model;
   const mk = X => {
     const Bk = buildBuckets(st.scale, chartType(), X.p); fillBuckets(Bk, X.h, X.d);
-    const vals = bucketVals(Bk, st.v, curMode()), nu = Bk.map(b => b.k !== 'm' && b.recs.some(r => r.neupl && r.neupl[st.v] != null));
+    // u období Max je neúplný jen první rok měření a letošní rok
+    const vals = bucketVals(Bk, st.v, curMode()), nu = Bk.map(b => b.k === 'y' ? rokNeuplny(b.y) && b.recs.length > 0 : b.k !== 'm' && b.recs.some(r => r.neupl && r.neupl[st.v] != null));
     neuplVals(Bk, vals, nu);
     return { Bk, vals, neupl: nu, opr: Bk.map(b => b.recs.some(r => (r.opr && r.opr.includes(st.v)) || (r.dopl && r.dopl.includes(st.v)))) };
   };
@@ -1934,13 +1954,13 @@ function renderInfo() {
     return `<div class="il ${cls}">${t}</div>`;
   };
   const bk = c.a.Bk[i];
-  const drill = bk && (bk.k === 'd' || bk.k === 'm') ? `<button class="drill" id="btnDrill">${bk.k === 'd' ? 'Den' : 'Měsíc'} ›</button>` : '';
+  const drill = bk && (bk.k === 'd' || bk.k === 'm' || bk.k === 'y') ? `<button class="drill" id="btnDrill">${bk.k === 'd' ? 'Den' : bk.k === 'y' ? 'Rok' : 'Měsíc'} ›</button>` : '';
   const fcl = c.fc && c.fc.length ? `<div class="muted" style="font-size:12px;margin-top:2px">${c.fc.filter(f => f.vals[i] != null).map(f => `<span style="color:${f.color};font-weight:600">${esc(f.n)}</span> ${fmt(f.vals[i], V.dec)}`).join(' · ')}</div>` : '';
   el.innerHTML = `<div>${line(c.a, 'a')}${c.b ? line(c.b, 'b') : ''}${fcl}</div>${drill}`;
   if (drill) $('btnDrill').onclick = () => {
-    const toDate = x => x.k === 'd' ? parseYmd(x.d) : parseYmd(x.m + '-01');
+    const toDate = x => x.k === 'd' ? parseYmd(x.d) : x.k === 'y' ? (x.y === String(today().getFullYear()) ? today() : parseYmd(x.y + '-12-31')) : parseYmd(x.m + '-01');
     const bb = c.b && c.b.Bk[i];
-    st.scale = bk.k === 'd' ? 'day' : 'month';
+    st.scale = bk.k === 'd' ? 'day' : bk.k === 'y' ? 'year' : 'month';
     st.anchor = toDate(bk);
     if (st.cmp) st.cmp = bb ? toDate(bb) : yearAgo(st.anchor);
     st.sel = null; saveView(); refresh();
@@ -1953,7 +1973,7 @@ function renderSummary() {
   const { A, B } = model;
   const fcCard = $('fcCard'), dd = dayDiff(today(), st.anchor);
   const fcHtml = fcApplicable() && chartType() === 'line' && current ? fcTableHtml(model.fc || {}, current.a.Bk, st.v, 'Předpověď na celý den') : '';
-  $('btnCmp').hidden = st.scale === 'day' && dd > 0 && !B;
+  $('btnCmp').hidden = (st.scale === 'day' && dd > 0 && !B) || st.scale === 'max';
   if (!B && st.scale === 'day' && dd > 0) {
     fcCard.hidden = true;
     $('sumTitle').textContent = 'Předpověď na celý den';
@@ -2048,7 +2068,9 @@ function oprSouhrn(obdobi) {
     for (const k of o.srazky || []) pridej(upr, 'rain', k.den);
     for (const k of o.doplneni || []) if (OPR_VAR[k.velicina]) useky(dop, OPR_VAR[k.velicina], k.od, k.do);
   }
-  const dny = set => dnyText(set, new Set(obdobi.map(p => p.s.getFullYear())).size > 1);
+  // u období Max se dny sečtou po letech: „2015: 63 dní, 2016: 92 dní“
+  const poRocich = set => { const c = {}; for (const d of set) c[d.slice(0, 4)] = (c[d.slice(0, 4)] || 0) + 1; return Object.entries(c).sort().map(([y, n]) => `${y}: ${n} ${n === 1 ? 'den' : n < 5 ? 'dny' : 'dní'}`).join(', '); };
+  const dny = set => st.scale === 'max' ? poRocich(set) : dnyText(set, new Set(obdobi.map(p => p.s.getFullYear())).size > 1);
   const out = [];
   for (const v of [st.v]) { // jen zobrazená veličina
     const c = [];
@@ -2075,6 +2097,11 @@ function dnyText(set, roky) {
 // neúplná data zobrazené veličiny (pokrytí pod 75 %): dny s pokrytím, v denním pohledu i hodiny; v ročním jen dny
 function neuplHtml() {
   if (!model || !dbOn()) return '';
+  const ico0 = '<svg width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="none" stroke="#1D8FE0" stroke-width="1.2"/></svg>';
+  if (st.scale === 'max') {
+    const R = current && current.a ? current.a.Bk.filter((b, i) => current.a.neupl[i]).map(b => bucketName(b, 'max')) : [];
+    return R.length ? `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico0}<span>${esc('Neúplné roky: ' + R.join(', '))}. ${st.v === 'rain' ? 'Jejich úhrn srážek není srovnatelný s ostatními roky.' : 'Průměr se z nich nepočítá.'}</span></p></div>` : '';
+  }
   const v = st.v, dny = [], hod = [];
   for (const X of [model.A, model.B]) if (X) {
     for (const r of X.d) if (r.neupl && r.neupl[v] != null && r.d >= ymd(X.p.s) && r.d < ymd(X.p.e)) dny.push([r.d, r.neupl[v]]);
@@ -2090,12 +2117,12 @@ function neuplHtml() {
     if (hod.length) t += (t ? '; ' : '') + 'neúplné hodiny: ' + [...new Set(hod)].sort((a, b) => a - b).join(', ') + ' h';
   }
   const ico = '<svg width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="none" stroke="#1D8FE0" stroke-width="1.2"/></svg>';
-  return `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico}<span>${esc(t)}. Průměr se z neúplných dat nepočítá (méně než 75 % měření).</span></p></div>`;
+  return `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico}<span>${esc(t.replace(/\.$/, ''))}. Průměr se z neúplných dat nepočítá (méně než 75 % měření).</span></p></div>`;
 }
 function oprHtml() {
   if (!model) return '';
   const obd = [model.A.p, ...(model.B ? [model.B.p] : [])];
-  const L = st.scale === 'year' ? oprSouhrn(obd) : oprPolozky(st.v, obd);
+  const L = st.scale === 'year' || st.scale === 'max' ? oprSouhrn(obd) : oprPolozky(st.v, obd);
   if (!L.length) return neuplHtml();
   const ico = chartType() === 'bar'
     ? '<svg width="14" height="14" aria-hidden="true"><defs>' + HATCH_DEFS + '</defs><rect x="1" y="1" width="12" height="12" rx="2" fill="url(#hA)"/></svg>'
@@ -2296,6 +2323,7 @@ function openPicker(which) {
 
 // ---------- ovládání ----------
 function navigate(which, d) {
+  if (st.scale === 'max') return; // celá doba měření, není kam posouvat
   if (which === 'a' || which === 'both') st.anchor = shift(st.scale, st.anchor, d);
   if (st.cmp && (which === 'b' || which === 'both')) st.cmp = shift(st.scale, st.cmp, d);
   const t = today();
@@ -2310,7 +2338,7 @@ function bindUI() {
     st.v = b.dataset.v; st.sel = null; saveView();
     if ((st.v === 'rain' && (st.scale === 'day' || st.scale === 'week')) || ((st.v === 'wind' || st.v === 'gust') && iconsWanted() && !(model && model.windFc))) refresh(); else { renderControls(); draw(); fillFc(); }
   });
-  $('scales').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b || b.dataset.s === st.scale) return; st.scale = b.dataset.s; st.sel = null; saveView(); refresh(); });
+  $('scales').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b || b.dataset.s === st.scale) return; st.scale = b.dataset.s; if (st.scale === 'max') st.cmp = null; st.sel = null; saveView(); refresh(); });
   $('types').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; st.charts[st.v] = b.dataset.t; st.sel = null; saveView(); renderControls(); draw(); });
   $('modes').addEventListener('click', e => { const b = e.target.closest('[data-m]'); if (!b) return; st.modes[st.v] = b.dataset.m; saveView(); renderControls(); draw(); });
   $('navs').addEventListener('click', e => {

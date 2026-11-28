@@ -43,6 +43,7 @@ h1{margin:0;font-size:22px;font-weight:700}
 .seg button{height:38px;border:none;border-radius:9px;background:transparent;color:#374151;font-size:14px;font-weight:500}
 .seg button.on{background:#fff;color:var(--tx);font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.12)}
 .seg.s4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.seg.s5{grid-template-columns:repeat(5,minmax(0,1fr))}
 .seg.s3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .seg.s2m{grid-template-columns:repeat(2,minmax(0,1fr))}
 .seg.s1{grid-template-columns:minmax(0,1fr)}
@@ -160,8 +161,8 @@ legend{font-weight:700;font-size:14px;padding:0;float:left;width:100%;margin-bot
 
 <nav class="chips" id="vars" aria-label="Veličina"></nav>
 
-<div class="seg s4" id="scales" role="group" aria-label="Měřítko">
-<button data-s="day">Den</button><button data-s="week">Týden</button><button data-s="month">Měsíc</button><button data-s="year">Rok</button>
+<div class="seg s5" id="scales" role="group" aria-label="Měřítko">
+<button data-s="day">Den</button><button data-s="week">Týden</button><button data-s="month">Měsíc</button><button data-s="year">Rok</button><button data-s="max">Max</button>
 </div>
 
 <div id="navs"></div>
@@ -244,6 +245,6 @@ legend{font-weight:700;font-size:14px;padding:0;float:left;width:100%;margin-bot
 </div>
 </div>
 
-<script src="app.js?v=100"></script>
+<script src="app.js?v=101"></script>
 </body>
 </html>
