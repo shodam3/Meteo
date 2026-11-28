@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 88;
+const APP_VERSION = 89;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1473,7 +1473,7 @@ function drawRange(el, a) {
     if (a.neupl && a.neupl[i]) s += `<rect x="${f1(xx + 0.6)}" y="${f1(top + 0.6)}" width="${f1(Math.max(0.5, w - 1.2))}" height="${f1(Math.max(0.5, bot - top - 1.2))}" rx="${rx}" fill="none" stroke="url(#gTR)" stroke-width="1.4"/>`;
     else {
       s += `<rect x="${f1(xx)}" y="${f1(top)}" width="${f1(w)}" height="${f1(bot - top)}" rx="${rx}" fill="url(#gTR)"/>`;
-      if (a.opr && a.opr[i]) s += `<rect x="${f1(xx)}" y="${f1(top)}" width="${f1(w)}" height="${f1(bot - top)}" rx="${rx}" fill="url(#hR)"/>`;
+      if (a.opr && a.opr[i] && a.Bk[i].k !== 'm') s += `<rect x="${f1(xx)}" y="${f1(top)}" width="${f1(w)}" height="${f1(bot - top)}" rx="${rx}" fill="url(#hR)"/>`; // měsíce v ročním grafu se nešrafují
     }
   });
   // čára průměrů (přerušená, kde průměr chybí)
