@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 87;
+const APP_VERSION = 88;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1436,6 +1436,62 @@ function drawChart(el, o) {
   el.innerHTML = s;
   return { L, slot, n };
 }
+// graf rozpětí teploty: sloupec od minima do maxima v barvách teplotní stupnice (barva podle výšky na ose),
+// čára průměrů s body, nad sloupcem maximum a pod ním minimum; neúplná data jen obrysem a bez průměru,
+// opravené nebo doplněné hodnoty šrafované
+function drawRange(el, a) {
+  const n = a.Bk.length, V = a.vals.map(x => x || {}), all = [];
+  V.forEach(x => { for (const k of ['hi', 'lo', 'avg']) if (x[k] != null) all.push(x[k]); });
+  if (!all.length) { el.innerHTML = ''; return; }
+  const W = Math.max(260, Math.floor(el.clientWidth || 340)), H = 250, R = 4, Bm = 22, T = 14;
+  // rezerva na popisky nad nejvyšším a pod nejnižším sloupcem
+  const mn0 = Math.min(...all), mx0 = Math.max(...all), pad = (mx0 - mn0) * 0.1 + 0.5;
+  const sc = nice(mn0 - pad, mx0 + pad, false);
+  const tdec = sc.step < 1 ? 1 : 0;
+  const L = Math.max(20, Math.max(...sc.ticks.map(t => fmt(t, tdec).length)) * 5.6 + 6), slot = (W - L - R) / n, plotH = H - T - Bm;
+  const y = v => T + (sc.hi - v) / (sc.hi - sc.lo) * plotH, xc = i => L + slot * (i + 0.5), f1 = x => Math.round(x * 10) / 10;
+  const ax = xAxis(st.scale, 'bar', a.Bk), w = Math.max(2, slot * 0.62);
+  const dec = slot >= 22 ? 1 : 0, fs = slot >= 14 ? 9 : 8;
+  let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc('Rozpětí teplot, ' + periodLabel(model.A.p).t)}">`;
+  s += '<defs>' + tempGrad(y, 'gTR') + '<pattern id="hR" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2" height="5" fill="#fff" fill-opacity="0.6"/></pattern></defs>';
+  s += '<g font-size="10" fill="#4B5563" font-family="inherit">';
+  for (const t of sc.ticks) {
+    const yy = f1(y(t));
+    s += `<line x1="${L}" y1="${yy}" x2="${W - R}" y2="${yy}" stroke="${t === 0 && sc.lo < 0 ? '#9CA3AF' : '#E5E7EB'}" stroke-width="1"/>`;
+    s += `<text x="${L - 3}" y="${yy + 3.5}" text-anchor="end">${fmt(t, tdec)}</text>`;
+  }
+  for (let i = 0; i < n; i++) {
+    const g = ax.grid ? ax.grid(i) : false;
+    if (g === true || typeof g === 'number') { const gx = f1(L + slot * (i + (g === true ? 0 : g))); s += `<line x1="${gx}" y1="${T}" x2="${gx}" y2="${T + plotH}" stroke="#E5E7EB" stroke-dasharray="2 3"/>`; }
+    const lb = ax.lab ? ax.lab(i) : ''; if (lb) { const lx = ax.labX ? ax.labX(i) : null; s += `<text x="${f1(lx != null ? L + slot * lx : ax.edge ? L + slot * i : xc(i))}" y="${H - 6}" text-anchor="middle" font-size="11">${esc(lb)}</text>`; }
+  }
+  s += '</g>';
+  // sloupce rozpětí
+  V.forEach((x, i) => {
+    if (x.hi == null || x.lo == null) return;
+    const top = y(x.hi), bot = Math.max(y(x.lo), top + 1.5), xx = xc(i) - w / 2, rx = Math.min(2, w / 3);
+    if (a.neupl && a.neupl[i]) s += `<rect x="${f1(xx + 0.6)}" y="${f1(top + 0.6)}" width="${f1(Math.max(0.5, w - 1.2))}" height="${f1(Math.max(0.5, bot - top - 1.2))}" rx="${rx}" fill="none" stroke="url(#gTR)" stroke-width="1.4"/>`;
+    else {
+      s += `<rect x="${f1(xx)}" y="${f1(top)}" width="${f1(w)}" height="${f1(bot - top)}" rx="${rx}" fill="url(#gTR)"/>`;
+      if (a.opr && a.opr[i]) s += `<rect x="${f1(xx)}" y="${f1(top)}" width="${f1(w)}" height="${f1(bot - top)}" rx="${rx}" fill="url(#hR)"/>`;
+    }
+  });
+  // čára průměrů (přerušená, kde průměr chybí)
+  let seg = [];
+  const kresli = () => { if (seg.length > 1) s += `<polyline points="${seg.map(p => p.join(',')).join(' ')}" fill="none" stroke="#334155" stroke-width="1.6" stroke-linejoin="round"/>`; seg = []; };
+  V.forEach((x, i) => { if (x.avg == null) { kresli(); return; } seg.push([f1(xc(i)), f1(y(x.avg))]); });
+  kresli();
+  const r = slot >= 14 ? 2.6 : 2;
+  V.forEach((x, i) => { if (x.avg != null) s += `<circle cx="${f1(xc(i))}" cy="${f1(y(x.avg))}" r="${r}" fill="#fff" stroke="#334155" stroke-width="1.4"/>`; });
+  // popisky maxim a minim
+  s += `<g font-size="${fs}" fill="#374151" font-family="inherit" text-anchor="middle">`;
+  V.forEach((x, i) => {
+    if (x.hi != null) s += `<text x="${f1(xc(i))}" y="${f1(y(x.hi) - 3)}">${fmt(x.hi, dec)}</text>`;
+    if (x.lo != null) s += `<text x="${f1(xc(i))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}">${fmt(x.lo, dec)}</text>`;
+  });
+  s += '</g></svg>';
+  el.innerHTML = `<p class="note" style="margin:10px 0 2px">Rozpětí teplot: sloupec od minima do maxima, čára průměr</p>` + s;
+}
 // vyhlazení čáry monotónní kubickou křivkou (nepřekmitává přes naměřené hodnoty)
 function monoPath(P) {
   const f1 = x => Math.round(x * 10) / 10, n = P.length;
@@ -1473,9 +1529,9 @@ function nearestPt(pts, min, maxDist = 15) {
 }
 // barevná stupnice teploty: pořadí barev podle Windy, sytost a jas jako ostatní grafy (pevná, nezávislá na rozsahu osy)
 const TEMP_SCALE = [[-20, '#8B5CF6'], [-15, '#38C6E0'], [-10, '#22B8C9'], [-5, '#1AA3B8'], [0, '#1D8FE0'], [5, '#14C07C'], [10, '#7CC21A'], [15, '#C2C412'], [20, '#F2C200'], [25, '#F7931E'], [30, '#F0521D'], [35, '#D9341A'], [40, '#A8211A']];
-function tempGrad(y) {
+function tempGrad(y, id = 'gT') {
   const y1 = y(40), y2 = y(-20);
-  return `<linearGradient id="gT" gradientUnits="userSpaceOnUse" x1="0" y1="${y1}" x2="0" y2="${y2}">` + TEMP_SCALE.slice().reverse().map(([t, c]) => `<stop offset="${((y(t) - y1) / (y2 - y1)).toFixed(4)}" stop-color="${c}"/>`).join('') + '</linearGradient>';
+  return `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" y1="${y1}" x2="0" y2="${y2}">` + TEMP_SCALE.slice().reverse().map(([t, c]) => `<stop offset="${((y(t) - y1) / (y2 - y1)).toFixed(4)}" stop-color="${c}"/>`).join('') + '</linearGradient>';
 }
 // plocha pod čarou slábnoucí k ose (obecná barva a maska pro barvu teploty)
 const FADE_DEFS = `<linearGradient id="gF" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14C07C" stop-opacity="0.5"/><stop offset="0.5" stop-color="#10BCD3" stop-opacity="0.22"/><stop offset="1" stop-color="#1D8FE0" stop-opacity="0.02"/></linearGradient>`
@@ -1798,6 +1854,9 @@ function draw() {
   if (st.sel != null && !(st.scale === 'day' && chartType() === 'line') && st.sel >= Math.max(a.Bk.length, b ? b.Bk.length : 0)) st.sel = null;
   const o = chartOpts(a, b);
   current = { a, b, fc: o.fc || null, fineO: o.fine ? o : null, geo: o.fine ? drawFine($('chart'), o) : drawChart($('chart'), o) };
+  // pod sloupcovým grafem teploty ještě graf rozpětí (zatím bez srovnání)
+  const r2el = $('chart2');
+  if (r2el) { if (chartType() === 'bar' && st.v === 'temp' && !b) drawRange(r2el, a); else r2el.innerHTML = ''; }
   renderFcBar(); renderInfo(); renderSummary();
 }
 // při posouvání prstem se překresluje jen graf a řádek s hodnotami
