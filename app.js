@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 98;
+const APP_VERSION = 99;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1222,7 +1222,7 @@ function summary(v, scale, hourly, daily) {
   } else {
     const a = agg(fine, v);
     if (!V.jen || V.jen === 'max') items.push({ id: 'max', l: 'Maximum', val: a.hi, at: a.hiAt, cls: 'warm' });
-    if (V.kind === 'hla' && v !== 'wind' && v !== 'gust') items.push({ id: 'min', l: 'Minimum', val: a.lo, at: a.loAt, cls: 'cold' });
+    if (V.kind === 'hla' && !V.noMin) items.push({ id: 'min', l: 'Minimum', val: a.lo, at: a.loAt, cls: 'cold' });
     if (!V.jen || V.jen === 'avg') items.push({ id: 'avg', l: V.kind === 'max' ? (fine === hourly ? 'Průměr hod. maxim' : 'Průměr denních maxim') : 'Průměr', val: a.avg });
     if (v === 'temp' && scale !== 'day') {
       const fr = daily.filter(r => r.temp && r.temp[1] != null && r.temp[1] < 0).length;
@@ -1792,7 +1792,7 @@ function chartOpts(a, b) {
   if (b) series.push({ opr: padTo(b.opr || []), neupl: padTo(b.neupl || []), vals: padTo(b.vals.map(x => x.val)) });
   const wv = st.v === 'wind' || st.v === 'gust';
   const o = { type, n, series, icons: st.scale === 'day' && !b && !wv ? iconRow() : null, arrows: st.scale === 'day' && !b && wv ? windRow() : null, bft: st.v === 'wind', thin: st.v === 'wind' || st.v === 'gust', cap: V.cap, xEdge: !!ax.edge, extra: extraVals(a, b), zero: !!V.zero, dec: V.dec, xLabel: ax.lab, xLabX: ax.labX, xGrid: ax.grid, sel: st.sel, aria: `${V.n}, ${periodLabel(model.A.p).t}` };
-  if (!b && type === 'line') { o.area = st.scale === 'week'; o.tempColor = st.v === 'temp'; }
+  if (!b && type === 'line') { o.area = st.scale === 'week' || (!!V.jen && (st.scale === 'month' || st.scale === 'year')); o.tempColor = st.v === 'temp'; }
   const cutAB = b ? Math.min(elapsedCut(model.A.p), elapsedCut(model.B.p)) : Infinity;
   if (b && isFinite(cutAB)) { const lb = b.Bk.length > a.Bk.length ? [b.Bk, model.B.p] : [a.Bk, model.A.p]; o.dimFrom = cutIndex(lb[0], lb[1], cutAB); }
   const future = st.scale === 'day' && !b && st.anchor > today();
