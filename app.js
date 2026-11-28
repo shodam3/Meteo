@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 108;
+const APP_VERSION = 109;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1875,6 +1875,17 @@ function neuplVals(Bk, vals, nu) {
   });
 }
 const kumSrazky = () => st.v === 'rain' && chartType() === 'line' && ['week', 'month', 'year'].includes(st.scale);
+// období Max: rok je neúplný (kromě prvního roku měření a letošního roku), když v něm chybí nebo jsou neúplná
+// data zobrazené veličiny ve více než 5 % dnů; vrací podíl takových dnů
+const ROK_HRANICE = 0.05;
+function rokChybi(b) {
+  const a = parseYmd(b.y + '-01-01'), e = parseYmd((+b.y + 1) + '-01-01'), od = parseYmd(PRVNI_DEN()), t = today();
+  const ma = x => Array.isArray(x) ? x.some(y => y != null) : x != null;
+  const ok = new Set(b.recs.filter(r => ma(r[st.v]) && !(r.neupl && r.neupl[st.v] != null)).map(r => r.d));
+  let ocek = 0, spatne = 0;
+  for (let d = a; d < e && d < t; d = addDays(d, 1)) if (d >= od) { ocek++; if (!ok.has(ymd(d))) spatne++; }
+  return ocek ? spatne / ocek : 0;
+}
 // probíhající hodina (den) nebo den (týden, měsíc)
 function probiha(b) {
   const t = ymd(today());
@@ -1897,7 +1908,7 @@ function draw() {
     // ve sloupcovém grafu (a grafu rozpětí) navíc probíhající hodina, den, měsíc či rok
     const bar = chartType() === 'bar';
     const vals = bucketVals(Bk, st.v, curMode()), nu = Bk.map(b => b.recs.length > 0 && (
-      b.k === 'y' ? rokNeuplny(b.y)
+      b.k === 'y' ? rokNeuplny(b.y) || rokChybi(b) > ROK_HRANICE
       : b.k === 'm' ? (bar && (mesicNeuplny(b) || b.m === ymd(today()).slice(0, 7)))
       : b.recs.some(r => r.neupl && r.neupl[st.v] != null) || (bar && probiha(b))));
     neuplVals(Bk, vals, nu);
@@ -2113,8 +2124,8 @@ function neuplHtml() {
   if (!model || !dbOn()) return '';
   const ico0 = '<svg width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="none" stroke="#1D8FE0" stroke-width="1.2"/></svg>';
   if (st.scale === 'max') {
-    const R = current && current.a ? current.a.Bk.filter((b, i) => current.a.neupl[i]).map(b => bucketName(b, 'max')) : [];
-    return R.length ? `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico0}<span>${esc('Neúplné roky: ' + R.join(', '))}. ${st.v === 'rain' ? 'Jejich úhrn srážek není srovnatelný s ostatními roky.' : 'Průměr se z nich nepočítá.'}</span></p></div>` : '';
+    const R = current && current.a ? current.a.Bk.filter((b, i) => current.a.neupl[i]).map(b => rokNeuplny(b.y) ? bucketName(b, 'max') : `rok ${b.y} (${fmt(rokChybi(b) * 100, 1)} % dnů)`) : [];
+    return R.length ? `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico0}<span>${esc('Neúplné roky: ' + R.join(', '))}. ${st.v === 'rain' ? 'Jejich úhrn srážek není srovnatelný s ostatními roky.' : 'Průměr se z nich nepočítá.'} Rok je neúplný, když v něm data chybí nebo jsou neúplná ve více než 5 % dnů; první rok měření a letošní rok vždy.</span></p></div>` : '';
   }
   const v = st.v, dny = [], hod = [];
   for (const X of [model.A, model.B]) if (X) {
