@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 116;
+const APP_VERSION = 117;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -2043,8 +2043,8 @@ function fcTableHtml(fc, Bk, v, title) {
 
 function renderInfo() {
   const el = $('info'), c = current, V = VARS[st.v];
-  // bez vybrané hodnoty: u čárového grafu nápověda, u sloupcového nic (v období Max pravidlo pro neúplné roky)
-  if (!c || !c.geo || st.sel == null) { el.innerHTML = chartType() !== 'bar' ? '<span class="hint">Podržte prst na grafu a posouváním zobrazíte hodnoty · rychlým přejetím do strany změníte období</span>' : st.scale !== 'max' ? '' : '<span class="hint">Obrys sloupce: neúplná data (méně než 90 % měření, u dne i výpadek přes 30 minut) nebo probíhající období.</span>'; return; }
+  // bez vybrané hodnoty nic, jen v období Max vysvětlivka obrysu
+  if (!c || !c.geo || st.sel == null) { el.innerHTML = chartType() !== 'bar' || st.scale !== 'max' ? '' : '<span class="hint">Obrys sloupce: neúplná data (méně než 90 % měření, u dne i výpadek přes 30 minut) nebo probíhající období.</span>'; return; }
   if (c.geo.fine) {
     const fo = c.fineO, pa = nearestPt(fo.a, st.sel), pb = nearestPt(fo.b, st.sel);
     const val = p => p ? fmtU(p[1], V) : 'bez dat';
