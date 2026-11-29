@@ -1529,9 +1529,9 @@ function drawRange(el, a) {
   const VERT = st.scale === 'month' && st.v === 'temp';
   const W = Math.max(260, Math.floor(el.clientWidth || 340)), H = 250, R = 4, Bm = 22, T = 14, VV = VARS[st.v], tep = st.v === 'temp' || st.v === 'dew';
   // rezerva na popisky nad nejvyšším a pod nejnižším sloupcem
-  // měsíční graf teploty: svislé popisky maxima a minima u každého sloupce; rezerva osy odpovídá asi 34 px
-  // nad a pod sloupci (místo na popisky) a osa se nezaokrouhluje na celé dílky, aby sloupce využily výšku grafu
-  const mn0 = Math.min(...all), mx0 = Math.max(...all), pad = (mx0 - mn0) * (VERT ? 34 / (H - T - Bm - 68) : 0.1) + 0.5;
+  // měsíční graf teploty: vodorovné popisky maxima a minima u každého sloupce, zaokrouhlené na celá čísla; rezerva osy
+  // odpovídá asi 14 px nad a pod sloupci (místo na popisky) a osa se nezaokrouhluje na celé dílky, aby sloupce využily výšku grafu
+  const mn0 = Math.min(...all), mx0 = Math.max(...all), pad = (mx0 - mn0) * (VERT ? 14 / (H - T - Bm - 28) : 0.1) + 0.5;
   const sc = nice(mn0 - pad, VV.cap != null ? Math.min(VV.cap, mx0 + pad) : mx0 + pad, false, VV.cap);
   if (VERT) { sc.lo = mn0 - pad; sc.hi = mx0 + pad; sc.ticks = sc.ticks.filter(t => t >= sc.lo && t <= sc.hi); }
   const tdec = sc.step < 1 ? 1 : 0;
@@ -1583,9 +1583,9 @@ function drawRange(el, a) {
   let iMax = -1, iMin = -1;
   V.forEach((x, i) => { if (x.hi != null && (iMax < 0 || x.hi > V[iMax].hi)) iMax = i; if (x.lo != null && (iMin < 0 || x.lo < V[iMin].lo)) iMin = i; });
   if (jenKraj) { dec = Math.min(VV.dec, 1); }
-  if (VERT) { const dv = Math.min(VV.dec, 1); V.forEach((x, i) => {
-    if (x.hi != null) s += `<text transform="translate(${f1(xc(i) + fs * 0.35)},${f1(y(x.hi) - 3)}) rotate(-90)" text-anchor="start">${cis(x.hi, dv)}</text>`;
-    if (x.lo != null) s += `<text transform="translate(${f1(xc(i) + fs * 0.35)},${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + 3)}) rotate(-90)" text-anchor="end">${cis(x.lo, dv)}</text>`;
+  if (VERT) { const cel = x => cis(Math.sign(x) * Math.round(Math.abs(x)) || 0, 0); V.forEach((x, i) => {
+    if (x.hi != null) s += `<text x="${f1(xc(i))}" y="${f1(y(x.hi) - 3)}">${cel(x.hi)}</text>`;
+    if (x.lo != null) s += `<text x="${f1(xc(i))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}">${cel(x.lo)}</text>`;
   }); }
   else if (popisky || jenKraj) V.forEach((x, i) => {
     if (jenKraj) {
@@ -1602,7 +1602,7 @@ function drawRange(el, a) {
     const x = V[i]; if (!nu || x.hi == null || x.lo == null) return;
     const top = y(x.hi), bot = Math.max(y(x.lo), top + 1.5); if (bot - top >= 3) return;
     const popsan = jenKraj ? i === iMax : popisky;
-    s += `<circle cx="${f1(xc(i))}" cy="${f1(top - (VERT ? cis(x.hi, 1).length * fs * 0.56 + 9 : popsan ? fs + 7 : 6))}" r="2.5" fill="#fff" stroke="${tep ? tempBarva(x.hi) : barvaGL((top - T) / plotH)}" stroke-width="1.4"/>`; // barva sloupce
+    s += `<circle cx="${f1(xc(i))}" cy="${f1(top - (VERT || popsan ? fs + 7 : 6))}" r="2.5" fill="#fff" stroke="${tep ? tempBarva(x.hi) : barvaGL((top - T) / plotH)}" stroke-width="1.4"/>`; // barva sloupce
   });
   if (st.sel != null && st.sel < n) s += `<line x1="${f1(xc(st.sel))}" y1="${T}" x2="${f1(xc(st.sel))}" y2="${T + plotH}" stroke="#111827" stroke-width="1" stroke-opacity="0.5"/>`;
   s += '</svg>';
