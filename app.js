@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 118;
+const APP_VERSION = 119;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1289,6 +1289,17 @@ function summary(v, scale, hourly, daily, p, cut = Infinity) {
     }
   }
   for (const i of items) { if (i.u === undefined) i.u = V.u; if (i.dec === undefined) i.dec = V.dec; }
+  // pokrytí měřeními: kolik procent z teoreticky možných pětiminutových měření je k dispozici (u probíhajícího období do teď)
+  if (p) {
+    let n = 0, oc = 0;
+    if (scale === 'day') { const d = ymd(p.s); oc = ocekDen(d); n = pocetZ(daily.find(r => r.d === d), v, oc); }
+    else {
+      let e = p.e; const zit = addDays(today(), 1); if (e > zit) e = zit;
+      if (isFinite(cut)) { const c = addDays(p.s, Math.ceil(cut / 24)); if (c < e) e = c; }
+      const P = pokrytiDnu(daily, v, ymd(p.s), ymd(e)); n = P.n; oc = P.oc;
+    }
+    if (oc) items.push({ id: 'pok', l: 'Měření', val: Math.floor(Math.min(n / oc, 1) * 1000) / 10, dec: n >= oc ? 0 : 1, u: '%', n: probiha({ k: scale === 'day' ? 'd' : 'x', d: ymd(p.s) }) || p.e > today() ? 'z možných, zatím' : 'z možných' });
+  }
   return items;
 }
 // u srovnání se porovnává jen stejně dlouhý úsek, pokud jedno z období ještě běží (počítáno v hodinách od začátku)
