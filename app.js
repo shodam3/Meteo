@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 119;
+const APP_VERSION = 120;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1298,7 +1298,7 @@ function summary(v, scale, hourly, daily, p, cut = Infinity) {
       if (isFinite(cut)) { const c = addDays(p.s, Math.ceil(cut / 24)); if (c < e) e = c; }
       const P = pokrytiDnu(daily, v, ymd(p.s), ymd(e)); n = P.n; oc = P.oc;
     }
-    if (oc) items.push({ id: 'pok', l: 'Měření', val: Math.floor(Math.min(n / oc, 1) * 1000) / 10, dec: n >= oc ? 0 : 1, u: '%', n: probiha({ k: scale === 'day' ? 'd' : 'x', d: ymd(p.s) }) || p.e > today() ? 'z možných, zatím' : 'z možných' });
+    if (oc) items.push({ id: 'pok', l: 'Datové záznamy', val: Math.floor(Math.min(n / oc, 1) * 1000) / 10, dec: n >= oc ? 0 : 1, u: '%' });
   }
   return items;
 }
@@ -2115,7 +2115,9 @@ function renderSummary() {
     }
     if (!A.d.length && !A.h.length) { el.innerHTML = '<p class="note">Pro toto období nejsou žádná data.</p>'; return; }
     const src = st.v === 'rain' && (st.scale === 'day' || st.scale === 'week') && rainSrc ? `<p class="note" style="margin:10px 0 0">${esc(rainSrc)}</p>` : '';
-    el.innerHTML = '<div class="tiles">' + items.map(it => `<div class="st"><span class="l">${esc(it.l)}</span><span class="v ${it.cls || ''}">${fmt(it.val, it.dec)}${it.val != null && it.u ? ' ' + esc(it.u) : ''}</span><span class="n">${esc(it.atText || (it.at ? fmtAt(it.at, st.scale) : (it.n || '')))}</span></div>`).join('') + '</div>' + src + oprHtml();
+    const pk = items.find(x => x.id === 'pok'), zaz = pk ? zazHtml(fmt(pk.val, pk.dec) + ' %') : '';
+    items.splice(items.indexOf(pk), pk ? 1 : 0);
+    el.innerHTML = '<div class="tiles">' + items.map(it => `<div class="st"><span class="l">${esc(it.l)}</span><span class="v ${it.cls || ''}">${fmt(it.val, it.dec)}${it.val != null && it.u ? ' ' + esc(it.u) : ''}</span><span class="n">${esc(it.atText || (it.at ? fmtAt(it.at, st.scale) : (it.n || '')))}</span></div>`).join('') + '</div>' + src + oprHtml() + zaz;
     return;
   }
   const cut = Math.min(elapsedCut(A.p), elapsedCut(B.p));
@@ -2125,14 +2127,19 @@ function renderSummary() {
   let note = '';
   if (isFinite(cut)) note = st.scale === 'day' ? `Srovnáno za stejnou dobu: 0:00–${cut}:00.` : `Srovnáno za stejný úsek: prvních ${Math.ceil(cut / 24)} ${Math.ceil(cut / 24) === 1 ? 'den' : Math.ceil(cut / 24) < 5 ? 'dny' : 'dní'}.`;
   const short = t => t.length > 14 ? t.replace(/^\S+ /, '') : t;
+  // datové záznamy jako drobná poznámka vpravo dole (oddělená od meteorologických hodnot)
+  const pa = ia.find(x => x.id === 'pok'), pb = ib.find(x => x.id === 'pok');
+  const zaz = pa || pb ? zazHtml(`${short(yA)} ${pa ? fmt(pa.val, pa.dec) + ' %' : '–'} · ${short(yB)} ${pb ? fmt(pb.val, pb.dec) + ' %' : '–'}`) : '';
+  ia.splice(0, ia.length, ...ia.filter(x => x.id !== 'pok')); ib.splice(0, ib.length, ...ib.filter(x => x.id !== 'pok'));
   el.innerHTML = (note ? `<p class="note">${esc(note)}</p>` : '') +
     `<table class="cmp"><thead><tr><th></th><th class="a">${esc(short(yA))}</th><th class="b">${esc(short(yB))}</th><th>rozdíl</th></tr></thead><tbody>` +
     ia.map((it, k) => {
       const jb = ib[k], d = it.val != null && jb && jb.val != null ? it.val - jb.val : null;
       const ds = d == null ? '–' : (d > 0 ? '+' : '') + fmt(d, it.dec);
       return `<tr><td>${esc(it.l)}</td><td>${fmt(it.val, it.dec)}</td><td>${fmt(jb ? jb.val : null, it.dec)}</td><td>${ds}</td></tr>`;
-    }).join('') + `</tbody></table><p class="note" style="margin:8px 0 0">Jednotky: ${esc(V.u || 'index UV')}</p>` + oprHtml();
+    }).join('') + `</tbody></table><p class="note" style="margin:8px 0 0">Jednotky: ${esc(V.u || 'index UV')}</p>` + oprHtml() + zaz;
 }
+const zazHtml = t => `<div class="zaz">Datové záznamy: ${esc(t)}</div>`;
 
 // vysvětlení oprav a doplnění, které zasahují do zobrazeného období (jen pro zobrazenou veličinu; vyřazené hodnoty se neuvádějí)
 const RADY = { 'CHMI-11450': 'ze stanice ČHMÚ Plzeň-Mikulka', ERA5: 'z modelu ERA5' };
