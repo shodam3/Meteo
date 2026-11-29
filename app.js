@@ -1355,6 +1355,12 @@ function nice(mn, mx, zero, cap) {
   const ticks = []; for (let t = lo; t <= hi + step / 1000; t += step) ticks.push(Math.round(t / step) * step);
   return { lo, hi, step, ticks };
 }
+// teplota a rosný bod: osa vždy po 5 °C, od nejbližšího násobku 5 pod minimem do nejbližšího nad maximem (m = rezerva ve °C)
+function nice5(mn, mx, m) {
+  const lo = Math.floor((mn - m) / 5 + 1e-9) * 5, hi = Math.max(lo + 5, Math.ceil((mx + m) / 5 - 1e-9) * 5), ticks = [];
+  for (let t = lo; t <= hi; t += 5) ticks.push(t);
+  return { lo, hi, step: 5, ticks };
+}
 function drawChart(el, o) {
   const W = Math.max(260, Math.floor(el.clientWidth || 340)), H = 230;
   const all = [];
@@ -1369,7 +1375,7 @@ function drawChart(el, o) {
   if (o.extra) for (const v of o.extra) if (v != null) all.push(v);
   if (!hasData) { el.innerHTML = `<div class="empty">${o.emptyMsg || 'Pro toto období nejsou žádná data.'}</div>`; return null; }
   let mn = all[0], mx = all[0]; for (const v of all) { if (v < mn) mn = v; if (v > mx) mx = v; }
-  const sc = nice(mn, mx, o.zero, o.cap);
+  const sc = o.type === 'bar' && (st.v === 'temp' || st.v === 'dew') ? nice5(mn, mx, 0.5) : nice(mn, mx, o.zero, o.cap);
   const tdec = sc.step < 1 ? (sc.step < 0.1 ? 2 : 1) : (sc.step % 1 ? 1 : 0);
   // levý okraj jen tak široký, aby se vešly popisky osy
   const L = Math.max(20, Math.max(...sc.ticks.map(t => fmt(t, tdec).length)) * 5.6 + 6), R = 4, Bm = 22, n = o.n, slot = (W - L - R) / n;
@@ -1530,8 +1536,10 @@ function drawRange(el, a) {
   const W = Math.max(260, Math.floor(el.clientWidth || 340)), H = 250, R = 4, Bm = 22, T = 14, VV = VARS[st.v], tep = st.v === 'temp' || st.v === 'dew';
   // rezerva na popisky nad nejvyšším a pod nejnižším sloupcem
   // měsíční graf teploty: vodorovné popisky maxima a minima u každého sloupce, zaokrouhlené na celá čísla
+  // teplota a rosný bod: osa po 5 °C, rezerva jen na popisky (asi 13 px nad a pod sloupci)
   const mn0 = Math.min(...all), mx0 = Math.max(...all), pad = (mx0 - mn0) * 0.1 + 0.5;
-  const sc = nice(mn0 - pad, VV.cap != null ? Math.min(VV.cap, mx0 + pad) : mx0 + pad, false, VV.cap);
+  const sc = tep ? nice5(mn0, mx0, (mx0 - mn0) * 13 / (H - T - Bm - 26) + 0.3)
+    : nice(mn0 - pad, VV.cap != null ? Math.min(VV.cap, mx0 + pad) : mx0 + pad, false, VV.cap);
   const tdec = sc.step < 1 ? 1 : 0;
   const L = Math.max(20, Math.max(...sc.ticks.map(t => fmt(t, tdec).length)) * 5.6 + 6), slot = (W - L - R) / n, plotH = H - T - Bm;
   const y = v => T + (sc.hi - v) / (sc.hi - sc.lo) * plotH, xc = i => L + slot * (i + 0.5), f1 = x => Math.round(x * 10) / 10;
