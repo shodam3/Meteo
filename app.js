@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 128;
+const APP_VERSION = 129;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1378,7 +1378,7 @@ function drawChart(el, o) {
   if (o.extra) for (const v of o.extra) if (v != null) all.push(v);
   if (!hasData) { el.innerHTML = `<div class="empty">${o.emptyMsg || 'Pro toto období nejsou žádná data.'}</div>`; return null; }
   let mn = all[0], mx = all[0]; for (const v of all) { if (v < mn) mn = v; if (v > mx) mx = v; }
-  const sc = o.type === 'bar' && (st.v === 'temp' || st.v === 'dew') ? nice5(mn, mx, 0.5) : nice(mn, mx, o.zero, o.cap);
+  const sc = st.v === 'temp' || st.v === 'dew' ? nice5(mn, mx, o.type === 'bar' ? 0.5 : 0.3) : nice(mn, mx, o.zero, o.cap);
   const tdec = sc.step < 1 ? (sc.step < 0.1 ? 2 : 1) : (sc.step % 1 ? 1 : 0);
   // levý okraj jen tak široký, aby se vešly popisky osy
   const L = Math.max(20, Math.max(...sc.ticks.map(t => fmt(t, tdec).length)) * 5.6 + 6), R = 4, Bm = 22, n = o.n, slot = (W - L - R) / n;
@@ -1701,7 +1701,7 @@ function drawFine(el, o) {
   if (!all.length) { el.innerHTML = `<div class="empty">${o.emptyMsg || 'Pro tento den nejsou žádná data.'}</div>`; return null; }
   let mn = all[0], mx = all[0]; for (const v of all) { if (v < mn) mn = v; if (v > mx) mx = v; }
   const ISZ = (W - 40) / 24 >= 18 ? 19 : 15, IR = o.arrows ? (o.bft ? 29 : 18) : o.icons ? ISZ + 3 : 0; T += IR; // větší ikony jen na širokém displeji
-  const sc = nice(mn, mx, o.zero, o.cap), plotH = H - T - Bm;
+  const sc = st.v === 'temp' || st.v === 'dew' ? nice5(mn, mx, 0.3) : nice(mn, mx, o.zero, o.cap), plotH = H - T - Bm;
   const tdec = sc.step < 1 ? (sc.step < 0.1 ? 2 : 1) : (sc.step % 1 ? 1 : 0);
   const L = Math.max(20, Math.max(...sc.ticks.map(t => fmt(t, tdec).length)) * 5.6 + 6), slot = (W - L - R) / 24;
   const x = mi => L + slot * mi / 60, y = v => T + (sc.hi - v) / (sc.hi - sc.lo) * plotH, f1 = v => Math.round(v * 10) / 10;
