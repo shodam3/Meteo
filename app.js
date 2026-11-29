@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 117;
+const APP_VERSION = 118;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -944,7 +944,7 @@ async function getRange(kind, s, e) {
 }
 
 // ---------- předpovědi modelů (Open-Meteo a yr.no) ----------
-const FC_VARS = ['temp', 'rain', 'wind', 'gust', 'press'];
+const FC_VARS = ['temp', 'rain', 'wind', 'gust', 'press', 'hum', 'dew'];
 const MODELS = [
   { k: 'aladin', n: 'ALADIN', full: 'ALADIN – ČHMÚ, Česko', om: 'chmi_aladin_seamless', c: '#7C3AED' },
   { k: 'icon', n: 'ICON', full: 'ICON – DWD, Německo', om: 'dwd_icon_seamless', c: '#BE185D' },
@@ -977,14 +977,16 @@ const avg2 = (a, b) => a == null ? (b ?? null) : b == null ? a : (a + b) / 2;
 const maxDay = () => st.scale === 'day' ? addDays(today(), 2) : today();
 
 async function omFetch(id) {
-  const q = new URLSearchParams({ latitude: cfg.lat, longitude: cfg.lon, hourly: 'temperature_2m,precipitation,wind_speed_10m,wind_gusts_10m,pressure_msl,wind_direction_10m', models: id, timezone: 'Europe/Prague', forecast_days: '3', wind_speed_unit: 'kmh' });
+  const q = new URLSearchParams({ latitude: cfg.lat, longitude: cfg.lon, hourly: 'temperature_2m,precipitation,wind_speed_10m,wind_gusts_10m,pressure_msl,wind_direction_10m,relative_humidity_2m,dew_point_2m', models: id, timezone: 'Europe/Prague', forecast_days: '3', wind_speed_unit: 'kmh' });
   let r; try { r = await fetch('https://api.open-meteo.com/v1/forecast?' + q, { cache: 'no-store' }); } catch { throw new Error('nepodařilo se spojit s Open-Meteo'); }
   if (!r.ok) { let m = ''; try { m = (await r.json()).reason || ''; } catch { } throw new Error('Open-Meteo ' + r.status + (m ? ': ' + m : '')); }
   const H = (await r.json()).hourly || {}, t = H.time || [];
   const T = H.temperature_2m || [], P = H.precipitation || [], W = H.wind_speed_10m || [], G = H.wind_gusts_10m || [], PR = H.pressure_msl || [], WD = H.wind_direction_10m || [];
+  const RH = H.relative_humidity_2m || [], DP = H.dew_point_2m || [];
   // hodnoty k okamžiku → průměr začátku a konce hodiny; srážky a nárazy jsou za předchozí hodinu → bere se konec hodiny
   return t.map((x, i) => [x.slice(0, 10), Number(x.slice(11, 13)), avg2(T[i], T[i + 1]), P[i + 1] ?? null, avg2(W[i], W[i + 1]), G[i + 1] ?? null, avg2(PR[i], PR[i + 1]),
-    T[i] ?? null, P[i] ?? null, W[i] ?? null, G[i] ?? null, PR[i] ?? null, WD[i] ?? null]);
+    T[i] ?? null, P[i] ?? null, W[i] ?? null, G[i] ?? null, PR[i] ?? null, WD[i] ?? null,
+    avg2(RH[i], RH[i + 1]), avg2(DP[i], DP[i + 1]), RH[i] ?? null, DP[i] ?? null]); // 13–16: vlhkost a rosný bod
 }
 async function yrFetch() {
   const u = `https://api.met.no/weatherapi/locationforecast/2.0/complete?lat=${Number(cfg.lat).toFixed(4)}&lon=${Number(cfg.lon).toFixed(4)}`;
@@ -992,11 +994,11 @@ async function yrFetch() {
   if (!r.ok) throw new Error('yr.no ' + r.status);
   const ts = ((await r.json()).properties || {}).timeseries || [];
   const t0 = today(), N = 73, idx = d => Math.round((d - t0) / 3600e3);
-  const inst = { t: new Array(N).fill(null), w: new Array(N).fill(null), g: new Array(N).fill(null), p: new Array(N).fill(null) }, rain = new Array(N).fill(null), sym = new Array(N).fill(null);
+  const inst = { t: new Array(N).fill(null), w: new Array(N).fill(null), g: new Array(N).fill(null), p: new Array(N).fill(null), h: new Array(N).fill(null), dp: new Array(N).fill(null) }, rain = new Array(N).fill(null), sym = new Array(N).fill(null);
   for (const e of ts) {
     const d = new Date(e.time), i = idx(d); if (i < 0 || i >= N) continue;
     const det = ((e.data || {}).instant || {}).details || {};
-    inst.t[i] = num(det.air_temperature); inst.p[i] = num(det.air_pressure_at_sea_level);
+    inst.t[i] = num(det.air_temperature); inst.p[i] = num(det.air_pressure_at_sea_level); inst.h[i] = num(det.relative_humidity); inst.dp[i] = num(det.dew_point_temperature);
     inst.w[i] = det.wind_speed != null ? det.wind_speed * 3.6 : null; inst.g[i] = det.wind_speed_of_gust != null ? det.wind_speed_of_gust * 3.6 : null;
     const n1 = ((e.data || {}).next_1_hours || {}).details, n6 = ((e.data || {}).next_6_hours || {}).details;
     const s1 = (((e.data || {}).next_1_hours || {}).summary || {}).symbol_code, s6 = (((e.data || {}).next_6_hours || {}).summary || {}).symbol_code;
@@ -1014,7 +1016,8 @@ async function yrFetch() {
     const d = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate(), i);
     const g = inst.g[i] == null ? inst.g[i + 1] : inst.g[i + 1] == null ? inst.g[i] : Math.max(inst.g[i], inst.g[i + 1]);
     out.push([ymd(d), d.getHours(), avg2(inst.t[i], inst.t[i + 1]), rain[i] != null ? r2(rain[i]) : null, avg2(inst.w[i], inst.w[i + 1]), g, avg2(inst.p[i], inst.p[i + 1]),
-      inst.t[i], i > 0 && rain[i - 1] != null ? r2(rain[i - 1]) : null, inst.w[i], inst.g[i], inst.p[i], sym[i]]);
+      inst.t[i], i > 0 && rain[i - 1] != null ? r2(rain[i - 1]) : null, inst.w[i], inst.g[i], inst.p[i], sym[i],
+      avg2(inst.h[i], inst.h[i + 1]), avg2(inst.dp[i], inst.dp[i + 1]), inst.h[i], inst.dp[i]]);
   }
   return out;
 }
@@ -1024,13 +1027,13 @@ function fcGet(k) {
 }
 async function fcLoad(k) {
   const m = MODEL[k], ttl = m.yr ? 3 * 3600e3 : 3600e3, loc = cfg.lat + ',' + cfg.lon, day = ymd(today());
-  const c = fcMem.get(k) || LS.get('meteo.fc4.' + k, null);
+  const c = fcMem.get(k) || LS.get('meteo.fc5.' + k, null);
   if (c && c.loc === loc && c.day === day && Date.now() - c.at < ttl) { fcMem.set(k, c); return c; }
   try {
     const rows = m.yr ? await yrFetch() : await omFetch(m.om);
     const has = rows.some(x => x[2] != null);
     const e = { at: Date.now(), loc, day, rows: has ? rows : [] };
-    fcMem.set(k, e); LS.set('meteo.fc4.' + k, e); setFcStat(k, has ? 'ok' : 'nodata');
+    fcMem.set(k, e); LS.set('meteo.fc5.' + k, e); setFcStat(k, has ? 'ok' : 'nodata');
     return e;
   } catch (err) {
     setFcStat(k, 'err'); note(m.n + ': ' + err.message);
@@ -1107,8 +1110,8 @@ async function fillFc() {
   model.fc = { ...(model.fc || {}), ...add };
   if (fcApplicable()) draw();
 }
-const FCI = { temp: 2, rain: 3, wind: 4, gust: 5, press: 6 };
-const FCI0 = { temp: 7, rain: 8, wind: 9, gust: 10, press: 11 };
+const FCI = { temp: 2, rain: 3, wind: 4, gust: 5, press: 6, hum: 13, dew: 14 };
+const FCI0 = { temp: 7, rain: 8, wind: 9, gust: 10, press: 11, hum: 15, dew: 16 };
 // předpovědi pro jemný graf dne: body v celých hodinách 0–24 h (u srážek průběžný úhrn od půlnoci)
 function fcFine(fc, dayStr, v) {
   const out = [], next = ymd(addDays(parseYmd(dayStr), 1));
