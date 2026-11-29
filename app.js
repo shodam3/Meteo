@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 124;
+const APP_VERSION = 128;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1355,11 +1355,14 @@ function nice(mn, mx, zero, cap) {
   const ticks = []; for (let t = lo; t <= hi + step / 1000; t += step) ticks.push(Math.round(t / step) * step);
   return { lo, hi, step, ticks };
 }
-// teplota a rosný bod: osa vždy po 5 °C, od nejbližšího násobku 5 pod minimem do nejbližšího nad maximem (m = rezerva ve °C)
+// teplota a rosný bod: osa po 5 °C, od nejbližšího násobku 5 pod minimem do nejbližšího nad maximem (m = rezerva ve °C);
+// když by osa neměla aspoň 3 dílky, je po 1 °C
 function nice5(mn, mx, m) {
-  const lo = Math.floor((mn - m) / 5 + 1e-9) * 5, hi = Math.max(lo + 5, Math.ceil((mx + m) / 5 - 1e-9) * 5), ticks = [];
-  for (let t = lo; t <= hi; t += 5) ticks.push(t);
-  return { lo, hi, step: 5, ticks };
+  let step = 5, lo = Math.floor((mn - m) / 5 + 1e-9) * 5, hi = Math.ceil((mx + m) / 5 - 1e-9) * 5;
+  if (hi - lo < 15) { step = 1; lo = Math.floor(mn - m + 1e-9); hi = Math.max(lo + 1, Math.ceil(mx + m - 1e-9)); }
+  lo += 0; hi += 0; // bez záporné nuly
+  const ticks = []; for (let t = lo; t <= hi; t += step) ticks.push(t + 0);
+  return { lo, hi, step, ticks };
 }
 function drawChart(el, o) {
   const W = Math.max(260, Math.floor(el.clientWidth || 340)), H = 230;
