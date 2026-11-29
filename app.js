@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 111;
+const APP_VERSION = 112;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -749,7 +749,11 @@ async function fineRepo(d, pet) {
 // Pro dny, které databáze ještě nemá (dnešek, ráno i včerejšek). STEJNÁ PRAVIDLA JAKO scripts/databaze.py
 // v úložišti dat – při změně pravidel upravit obě místa: maximum z nejvyšších, minimum z nejnižších a průměr
 // z průměrných hodnot měření, průměr jen při pokrytí aspoň 75 %, srážky jako součet přírůstků s vynulováním.
-const POKRYTI = 0.75;
+// Úplnost (stejná pravidla jako scripts/databaze.py): hodina aspoň 90 % měření, den aspoň 90 % měření a výpadek
+// nejvýš 30 minut, delší období (týden, měsíc, rok) a souhrn aspoň 90 % měření (hranice z indexu databáze). Průměr jen u úplných (vítr vždy).
+// Probíhající období se posuzuje podle dosud uplynulé doby a ve sloupcovém grafu je vždy obrysem.
+const POKRYTI = 0.90, MAX_VYPADEK = 30;
+const POKRYTI_OBDOBI = () => (dbIndex && dbIndex.pokryti_obdobi) || 0.90;
 const SUM_HLA = { temp: ['tempHigh', 'tempLow', 'tempAvg'], dew: ['dewptHigh', 'dewptLow', 'dewptAvg'], hum: ['humidityHigh', 'humidityLow', 'humidityAvg'],
   wind: ['windspeedHigh', 'windspeedLow', 'windspeedAvg'], gust: ['windgustHigh', 'windgustLow', 'windgustAvg'],
   solar: ['solarRadiationHigh', 'solarRadiationHigh', 'solarRadiationHigh'], uv: ['uvHigh', 'uvHigh', 'uvHigh'] };
@@ -759,14 +763,31 @@ function ocekavano(d) {
   for (let t = a.getTime(); t < b.getTime() && t <= now; t += 300e3) hod[new Date(t).getHours()]++;
   return hod;
 }
-const neupl = (z, v, n, o) => { if (n && o && n / o < POKRYTI) z.neupl = { ...(z.neupl || {}), [v]: Math.round(Math.min(n / o, 1) * 100) }; };
-function souhrnSkupiny(rows, o) {
-  const z = {};
+// nejdelší úsek bez měření (minuty) od začátku dne do konce (u dneška do doby před 10 minutami)
+function vypadekMin(mins, konec) {
+  const t = [...new Set(mins.map(m => Math.round(m / 5)))].sort((a, b) => a - b), body = [-1, ...t, Math.round(konec / 5)];
+  let g = 0; for (let i = 1; i < body.length; i++) g = Math.max(g, (body[i] - body[i - 1] - 1) * 5); return g;
+}
+// značka neúplnosti a počty měření; den (konec != null) je neúplný i při výpadku delším než 30 minut
+function neupl(z, v, n, o, mins, konec) {
+  if (o && n < o) z.pocet = { ...(z.pocet || {}), [v]: n };
+  z.oc = o;
+  const g = konec != null && mins ? vypadekMin(mins, konec) : 0;
+  if (g > MAX_VYPADEK) z.vypadek = { ...(z.vypadek || {}), [v]: g };
+  const nu = n && o && (n / o < POKRYTI || g > MAX_VYPADEK);
+  if (nu) z.neupl = { ...(z.neupl || {}), [v]: Math.round(Math.min(n / o, 1) * 100) };
+  return !!nu;
+}
+const konecDne = d => d === ymd(today()) ? Math.max(5, Math.floor((Date.now() - 600e3 - parseYmd(d).getTime()) / 60000)) : 1440;
+function souhrnSkupiny(rows, o, d) {
+  const z = {}, konec = d ? konecDne(d) : null;
   for (const [v, [ch, cl, ca]] of Object.entries(SUM_HLA)) {
     const hi = rows.map(r => r.g(ch)).filter(x => x != null), lo = rows.map(r => r.g(cl)).filter(x => x != null), av = rows.map(r => r.g(ca)).filter(x => x != null);
+    const nu = neupl(z, v, av.length, o, rows.filter(r => r.g(ca) != null).map(r => r.mi), konec);
     if (!hi.length && !lo.length && !av.length) { z[v] = [null, null, null]; continue; }
-    z[v] = [hi.length ? r2(Math.max(...hi)) : null, lo.length ? r2(Math.min(...lo)) : null, av.length && (av.length / o >= POKRYTI || v === 'wind') ? r2(av.reduce((a, b) => a + b, 0) / av.length) : null]; // vítr i z neúplných dat (stejně jako databáze)
-    neupl(z, v, av.length, o);
+    const pr = av.length ? r2(av.reduce((a, b) => a + b, 0) / av.length) : null;
+    z[v] = [hi.length ? r2(Math.max(...hi)) : null, lo.length ? r2(Math.min(...lo)) : null, !nu || v === 'wind' ? pr : null]; // vítr i z neúplných dat
+    if (nu && v !== 'wind' && pr != null) z.sur = { ...(z.sur || {}), [v]: pr };
   }
   const dr = rows.map(r => r.g('winddirAvg')).filter(x => x != null);
   const sx = dr.reduce((a, x) => a + Math.sin(x * Math.PI / 180), 0), cx = dr.reduce((a, x) => a + Math.cos(x * Math.PI / 180), 0);
@@ -808,8 +829,8 @@ function souhrnZObs(d, obs) {
     if (oprR.has(h)) z.opr = ['rain'];
     hours.push(z);
   }
-  const O = oc.reduce((a, b) => a + b, 0), day = souhrnSkupiny(rows, O);
-  day.rain = nR.length ? r2(inc.reduce((a, x) => a + x[1], 0)) : null; day.rc = day.rain; neupl(day, 'rain', nR.length, O);
+  const O = oc.reduce((a, b) => a + b, 0), day = souhrnSkupiny(rows, O, d);
+  day.rain = nR.length ? r2(inc.reduce((a, x) => a + x[1], 0)) : null; day.rc = day.rain; neupl(day, 'rain', nR.length, O, nR.map(r => r.mi), konecDne(d));
   if (oprR.size) day.opr = ['rain'];
   return { hours, day };
 }
@@ -819,11 +840,18 @@ function tlakSouhrn(d, res) {
   const F = res.fine, T = F.tp || F.t, P = F.v.press || [], fl = !F.tp && F.opr ? F.opr.press : null, oc = ocekavano(d);
   const by = Array.from({ length: 24 }, () => []), oh = new Set();
   T.forEach((t, i) => { if (P[i] == null) return; const h = Math.floor(t / 60); by[h].push(P[i]); if (fl && fl[i]) oh.add(h); });
-  const tri = (xs, o) => xs.length ? [r2(Math.max(...xs)), r2(Math.min(...xs)), xs.length / o >= POKRYTI ? r2(xs.reduce((a, b) => a + b, 0) / xs.length) : null] : [null, null, null];
-  const znac = (z, xs, o, op) => { z.press = tri(xs, o); neupl(z, 'press', xs.length, o); if (op) z.opr = [...new Set([...(z.opr || []), 'press'])]; return z; };
-  const hours = res.sum.hours.map(z => znac({ ...z, neupl: z.neupl ? { ...z.neupl } : undefined }, by[z.h], oc[z.h], oh.has(z.h)));
-  hours.forEach(z => { if (!z.neupl) delete z.neupl; });
-  const day = znac({ ...res.sum.day, neupl: res.sum.day.neupl ? { ...res.sum.day.neupl } : undefined }, by.flat(), oc.reduce((a, b) => a + b, 0), oh.size > 0);
+  const byT = Array.from({ length: 24 }, () => []); T.forEach((t, i) => { if (P[i] != null) byT[Math.floor(t / 60)].push(t); });
+  const znac = (z, xs, o, op, ts, konec) => {
+    if (z.neupl) delete z.neupl.press; if (z.pocet) delete z.pocet.press; if (z.sur) delete z.sur.press; if (z.vypadek) delete z.vypadek.press;
+    const nu = neupl(z, 'press', xs.length, o, ts, konec), pr = xs.length ? r2(xs.reduce((a, b) => a + b, 0) / xs.length) : null;
+    z.press = xs.length ? [r2(Math.max(...xs)), r2(Math.min(...xs)), nu ? null : pr] : [null, null, null];
+    if (nu && pr != null) z.sur = { ...(z.sur || {}), press: pr };
+    if (op) z.opr = [...new Set([...(z.opr || []), 'press'])]; return z;
+  };
+  const kopie = z => ({ ...z, neupl: z.neupl ? { ...z.neupl } : undefined, pocet: z.pocet ? { ...z.pocet } : undefined, sur: z.sur ? { ...z.sur } : undefined, vypadek: z.vypadek ? { ...z.vypadek } : undefined });
+  const cist = z => { for (const k of ['neupl', 'pocet', 'sur', 'vypadek']) if (!z[k] || !Object.keys(z[k]).length) delete z[k]; return z; };
+  const hours = res.sum.hours.map(z => cist(znac(kopie(z), by[z.h], oc[z.h], oh.has(z.h))));
+  const day = cist(znac(kopie(res.sum.day), by.flat(), oc.reduce((a, b) => a + b, 0), oh.size > 0, byT.flat(), konecDne(d)));
   if (!day.neupl) delete day.neupl;
   return { ...res, sum: { hours, day } };
 }
@@ -832,8 +860,8 @@ async function rain5load(d) {
   // dnešní podrobná data se stahují při každém obnovení (každých 5 minut)
   // den z úložiště platí trvale; den z WU (dřív stažený nebo v úložišti ještě nebyl) se po čase zkusí vzít z úložiště
   const petOt = dbIndex && dbIndex.pet ? dbIndex.pet[d] : null;
-  if (e && e.sv === 5 && (petOt ? e.src === 'pet' && e.otisk === petOt : e.src === 'fine') ) return e;
-  if (e && e.sv === 5 && !petOt && ( (e.final && !gh.ready()) || Date.now() - e.fetchedAt < (isToday ? 4 * 60e3 : e.final ? 6 * 3600e3 : STALE))) return e;
+  if (e && e.sv === 6 && (petOt ? e.src === 'pet' && e.otisk === petOt : e.src === 'fine') ) return e;
+  if (e && e.sv === 6 && !petOt && ( (e.final && !gh.ready()) || Date.now() - e.fetchedAt < (isToday ? 4 * 60e3 : e.final ? 6 * 3600e3 : STALE))) return e;
   setBusy(1);
   try {
     // u dneška bývá historie neúplná, proto se doplní měřeními za posledních 24 hodin
@@ -890,7 +918,7 @@ async function rain5load(d) {
     const op = Object.fromEntries(DOPL.filter(k => dopl[k].some(Boolean)).map(k => [k, dopl[k]]));
     if (Object.keys(op).length) fine.opr = op;
     const final = Date.now() > addDays(parseYmd(d), 1).getTime() + 3600e3;
-    const res = { sv: 5, final, src, otisk: src === 'pet' ? petOt : undefined, fetchedAt: Date.now(), hours, ext, fine, sum: souhrnZObs(d, obs) };
+    const res = { sv: 6, final, src, otisk: src === 'pet' ? petOt : undefined, fetchedAt: Date.now(), hours, ext, fine, sum: souhrnZObs(d, obs) };
     await idb.set(key, res);
     return res;
   } catch (err) { note('Podrobná měření: ' + err.message); return e || null; }
@@ -1112,7 +1140,6 @@ function fcSeries(fc, Bk, v) {
 // ---------- období ----------
 // období „Max“: celá doba měření po letech (od prvního dne v databázi)
 const PRVNI_DEN = () => (dbIndex && dbIndex.od) || '2014-07-13';
-const rokNeuplny = y => y === String(today().getFullYear()) || PRVNI_DEN() > y + '-01-01';
 function periodOf(scale, a) {
   let s, e;
   if (scale === 'day') { s = a; e = addDays(a, 1); }
@@ -1214,14 +1241,15 @@ function fmtAt(r, scale) {
   if (scale === 'max') return `${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`;
   return scale === 'year' ? `${d.getDate()}. ${d.getMonth() + 1}.` : ds;
 }
-function summary(v, scale, hourly, daily) {
+function summary(v, scale, hourly, daily, p, cut = Infinity) {
   const V = VARS[v], items = [];
   const fine = (scale === 'day' || scale === 'week') ? hourly : daily;
   if (v === 'rain') {
     const tot = agg(daily, 'rain').sum;
     if (scale === 'max') {
       // jen úplné roky (první rok měření a letošní rok se do ročních úhrnů nepočítají)
-      const roky = {}; for (const r of daily) if (r.rain != null && !rokNeuplny(r.d.slice(0, 4))) roky[r.d.slice(0, 4)] = (roky[r.d.slice(0, 4)] || 0) + r.rain;
+      const roky = {}, ry = [...new Set(daily.map(r => r.d.slice(0, 4)))];
+      for (const y of ry) { const yr = daily.filter(r => r.d.startsWith(y)); if (!probiha({ k: 'y', y }) && pokrytiDnu(yr, 'rain', y + '-01-01', (+y + 1) + '-01-01').uplne) roky[y] = yr.reduce((t, r) => t + (r.rain || 0), 0); }
       const R = Object.entries(roky), mx = R.reduce((m, x) => !m || x[1] > m[1] ? x : m, null), a = agg(daily, 'rain');
       items.push({ id: 'tot', l: 'Průměrný roční úhrn', val: R.length ? r2(R.reduce((t, x) => t + x[1], 0) / R.length) : null, cls: 'cold', n: R.length ? `z ${R.length} úplných let` : '' },
         { id: 'wet', l: 'Nejvíce za rok', val: mx ? r2(mx[1]) : null, n: mx ? 'rok ' + mx[0] : '' },
@@ -1241,7 +1269,17 @@ function summary(v, scale, hourly, daily) {
     const a = agg(fine, v);
     if (!V.jen || V.jen === 'max') items.push({ id: 'max', l: 'Maximum', val: a.hi, at: a.hiAt, cls: 'warm' });
     if (V.kind === 'hla' && !V.noMin) items.push({ id: 'min', l: 'Minimum', val: a.lo, at: a.loAt, cls: 'cold' });
-    if (!V.jen || V.jen === 'avg') items.push({ id: 'avg', l: V.kind === 'max' ? (fine === hourly ? 'Průměr hod. maxim' : 'Průměr denních maxim') : 'Průměr', val: a.avg });
+    // průměr za zobrazené období: u dne podle úplnosti dne, jinak vážený všemi měřeními při pokrytí aspoň 90 % (vítr vždy)
+    let avg = a.avg, nu = false;
+    if (V.kind === 'hla' && p) {
+      if (scale === 'day') { const r = daily[0]; avg = r && r[v] ? r[v][2] : null; nu = !!(r && r.neupl && r.neupl[v] != null); }
+      else {
+        let e = p.e; const zit = addDays(today(), 1); if (e > zit) e = zit;
+        if (isFinite(cut)) { const c = addDays(p.s, Math.ceil(cut / 24)); if (c < e) e = c; }
+        const P = pokrytiDnu(daily, v, ymd(p.s), ymd(e)); nu = !P.uplne; avg = P.uplne || v === 'wind' ? P.avg : null;
+      }
+    }
+    if (!V.jen || V.jen === 'avg') items.push({ id: 'avg', l: V.kind === 'max' ? (fine === hourly ? 'Průměr hod. maxim' : 'Průměr denních maxim') : 'Průměr', val: avg, n: nu ? 'neúplná data' : '' });
     if (v === 'temp' && scale !== 'day' && scale !== 'max') {
       const fr = daily.filter(r => r.temp && r.temp[1] != null && r.temp[1] < 0).length;
       items.push({ id: 'frost', l: 'Dny s mrazem', val: daily.length ? fr : null, dec: 0, u: '', n: daily.length ? 'z ' + daily.length : '' });
@@ -1689,7 +1727,7 @@ function bucketName(b, scale) {
   if (b.k === 'h') { const d = parseYmd(b.d); return (scale === 'day' ? '' : `${DOW[d.getDay()]} ${d.getDate()}. ${d.getMonth() + 1}. `) + `${b.h}:00–${b.h + 1}:00`; }
   if (b.k === 'd') { const d = parseYmd(b.d); return `${DOW[d.getDay()]} ${d.getDate()}. ${d.getMonth() + 1}. ${d.getFullYear()}`; }
   if (b.k === 'w') { const a = parseYmd(b.d), e = parseYmd(b.e); return `${isoWeek(a)}. týden · ${a.getDate()}. ${a.getMonth() + 1}.–${e.getDate()}. ${e.getMonth() + 1}. ${e.getFullYear()}`; }
-  if (b.k === 'y') return 'rok ' + b.y + (rokNeuplny(b.y) ? (b.y === String(today().getFullYear()) ? ' (zatím)' : ` (od ${parseYmd(PRVNI_DEN()).getDate()}. ${parseYmd(PRVNI_DEN()).getMonth() + 1}.)`) : '');
+  if (b.k === 'y') return 'rok ' + b.y + (probiha(b) ? ' (zatím)' : '');
   const [y, m] = b.m.split('-'); return MONL[+m - 1] + ' ' + y;
 }
 
@@ -1875,48 +1913,69 @@ function neuplVals(Bk, vals, nu) {
   });
 }
 const kumSrazky = () => st.v === 'rain' && chartType() === 'line' && ['week', 'month', 'year'].includes(st.scale);
-// období Max: rok je neúplný (kromě prvního roku měření a letošního roku), když v něm chybí nebo jsou neúplná
-// data zobrazené veličiny ve více než 5 % dnů; vrací podíl takových dnů
-const ROK_HRANICE = 0.05;
-function rokChybi(b) {
-  const a = parseYmd(b.y + '-01-01'), e = parseYmd((+b.y + 1) + '-01-01'), od = parseYmd(PRVNI_DEN()), t = today();
-  const ma = x => Array.isArray(x) ? x.some(y => y != null) : x != null;
-  const ok = new Set(b.recs.filter(r => ma(r[st.v]) && !(r.neupl && r.neupl[st.v] != null)).map(r => r.d));
-  let ocek = 0, spatne = 0;
-  for (let d = a; d < e && d < t; d = addDays(d, 1)) if (d >= od) { ocek++; if (!ok.has(ymd(d))) spatne++; }
-  return ocek ? spatne / ocek : 0;
+// ---------- úplnost a vážené průměry ----------
+const maHodnotu = x => Array.isArray(x) ? x.some(y => y != null) : x != null;
+const _ocek = new Map();
+function ocekDen(d) { // očekávaný počet měření za den (dnešek jen do teď)
+  if (d === ymd(today())) return ocekavano(d).reduce((a, b) => a + b, 0);
+  if (!_ocek.has(d)) _ocek.set(d, ocekavano(d).reduce((a, b) => a + b, 0));
+  return _ocek.get(d);
 }
-// probíhající hodina (den) nebo den (týden, měsíc)
+// počet měření veličiny v záznamu (hodina nebo den) a průměr včetně neúplných dat
+const pocetZ = (r, v, oc) => !r || !maHodnotu(r[v]) ? 0 : Math.min(oc, r.pocet && r.pocet[v] != null ? r.pocet[v] : (r.oc || oc));
+const prumerZ = (r, v) => r && Array.isArray(r[v]) ? (r[v][2] != null ? r[v][2] : r.sur && r.sur[v] != null ? r.sur[v] : null) : null;
+// pokrytí dnů od a (včetně) do e (bez) z denních záznamů: { n, oc, avg (vážený všemi měřeními), uplne }
+function pokrytiDnu(recs, v, a, e) {
+  // celé období sloupce (i před začátkem měření, např. rok 2014), budoucí dny se nepočítají
+  const m = new Map(recs.map(r => [r.d, r])), t = ymd(today());
+  let n = 0, oc = 0, s = 0, w = 0;
+  for (let d = parseYmd(a); ymd(d) < e; d = addDays(d, 1)) {
+    const k = ymd(d); if (k > t) continue;
+    const o = ocekDen(k); oc += o; const r = m.get(k), c = pocetZ(r, v, o); n += c;
+    const p = prumerZ(r, v); if (p != null && c) { s += p * c; w += c; }
+  }
+  return { n, oc, avg: w ? r2(s / w) : null, uplne: oc > 0 && n / oc >= POKRYTI_OBDOBI() };
+}
+// pokrytí sloupce: hodina a den podle značky z databáze (90 %, u dne i výpadek), delší období podle počtu měření (90 %)
+function pokrytiSloupce(b, v) {
+  if (b.k === 'h' || b.k === 'd') {
+    const r = b.recs[0], oc = b.k === 'h' ? ocekavano(b.d)[b.h] : ocekDen(b.d), n = pocetZ(r, v, oc);
+    return { n, oc, avg: null, uplne: !!r && maHodnotu(r[v]) && !(r.neupl && r.neupl[v] != null) };
+  }
+  const [a, e] = b.k === 'w' ? [b.d, ymd(addDays(parseYmd(b.e), 1))] : b.k === 'm' ? [b.m + '-01', ymOf(addMonths(parseYmd(b.m + '-01'), 1)) + '-01'] : [b.y + '-01-01', (+b.y + 1) + '-01-01'];
+  return pokrytiDnu(b.recs, v, a, e);
+}
+// probíhající hodina, den, týden, měsíc nebo rok
 function probiha(b) {
   const t = ymd(today());
   if (b.k === 'h') return b.d === t && b.h === new Date().getHours();
-  return b.k === 'd' && b.d === t;
-}
-// měsíc je neúplný, když má některý den neúplná data, nebo když některý den chybí (od začátku měření do včerejška)
-function mesicNeuplny(b) {
-  if (b.recs.some(r => r.neupl && r.neupl[st.v] != null)) return true;
-  const a = parseYmd(b.m + '-01'), e = addMonths(a, 1), od = parseYmd(PRVNI_DEN()), t = today();
-  let ocek = 0; for (let d = a; d < e && d < t; d = addDays(d, 1)) if (d >= od) ocek++;
-  return new Set(b.recs.map(r => r.d)).size < ocek;
+  if (b.k === 'd') return b.d === t;
+  if (b.k === 'w') return b.d <= t && t <= b.e;
+  if (b.k === 'm') return t.startsWith(b.m);
+  return b.k === 'y' && t.startsWith(b.y);
 }
 function draw() {
   if (!model) return;
   const { A, B } = model;
   const mk = X => {
     const Bk = buildBuckets(st.scale, chartType(), X.p); fillBuckets(Bk, X.h, X.d);
-    // neúplné: u období Max první rok měření a letošní rok; měsíc s neúplným nebo chybějícím dnem;
-    // ve sloupcovém grafu (a grafu rozpětí) navíc probíhající hodina, den, měsíc či rok
-    const bar = chartType() === 'bar';
-    const vals = bucketVals(Bk, st.v, curMode()), nu = Bk.map(b => b.recs.length > 0 && (
-      b.k === 'y' ? rokNeuplny(b.y) || rokChybi(b) > ROK_HRANICE
-      : b.k === 'm' ? (bar && (mesicNeuplny(b) || b.m === ymd(today()).slice(0, 7)))
-      : b.recs.some(r => r.neupl && r.neupl[st.v] != null) || (bar && probiha(b))));
-    neuplVals(Bk, vals, nu);
+    // úplnost každého sloupce podle vlastních měření; průměr delšího období vážený všemi měřeními
+    const bar = chartType() === 'bar', V = VARS[st.v], mode = curMode();
+    const vals = bucketVals(Bk, st.v, mode), P = Bk.map(b => pokrytiSloupce(b, st.v));
+    if (V.kind === 'hla') Bk.forEach((b, i) => {
+      if (b.k === 'h' || b.k === 'd') return;
+      vals[i].avg = P[i].uplne || st.v === 'wind' ? P[i].avg : null;
+      if (mode === 'avg') vals[i].val = vals[i].avg;
+    });
+    const nek = Bk.map((b, i) => b.recs.length > 0 && !P[i].uplne);
+    // obrys: neúplné, ve sloupcovém grafu (a grafu rozpětí) navíc vždy probíhající období
+    const nu = Bk.map((b, i) => nek[i] || (bar && b.recs.length > 0 && probiha(b)));
+    neuplVals(Bk, vals, nek);
     // čárový graf srážek je ve všech obdobích kumulativní (od začátku období), stejně jako u dne
     if (kumSrazky()) { let c = 0; for (const x of vals) if (x.val != null) { c += x.val; x.val = r2(c); } }
     // srážky: úpravy se značí jen u dne a týdne; v ročním grafu (čára i sloupce) a v Max se úpravy v grafu neznačí
     const bezUprav = (st.v === 'rain' && st.scale !== 'day' && st.scale !== 'week') || st.scale === 'year' || st.scale === 'max';
-    return { Bk, vals, neupl: nu, opr: Bk.map(b => !bezUprav && b.recs.some(r => (r.opr && r.opr.includes(st.v)) || (r.dopl && r.dopl.includes(st.v)))) };
+    return { Bk, vals, neupl: nu, nek, pok: P, opr: Bk.map(b => !bezUprav && b.recs.some(r => (r.opr && r.opr.includes(st.v)) || (r.dopl && r.dopl.includes(st.v)))) };
   };
   const a = mk(A), b = B ? mk(B) : null;
   if (st.scale === 'day' && chartType() === 'bar' && VARS[st.v].kind === 'max') { fineHours(a, A); if (b) fineHours(b, B); }
@@ -1959,7 +2018,7 @@ function fcTableHtml(fc, Bk, v, title) {
 function renderInfo() {
   const el = $('info'), c = current, V = VARS[st.v];
   // bez vybrané hodnoty: u čárového grafu nápověda, u sloupcového nic (v období Max pravidlo pro neúplné roky)
-  if (!c || !c.geo || st.sel == null) { el.innerHTML = chartType() !== 'bar' ? '<span class="hint">Podržte prst na grafu a posouváním zobrazíte hodnoty · rychlým přejetím do strany změníte období</span>' : st.scale === 'max' ? '<span class="hint">Rok je neúplný (obrys sloupce), když v něm data chybí nebo jsou neúplná ve více než 5 % dnů; první rok měření a letošní rok vždy.</span>' : ''; return; }
+  if (!c || !c.geo || st.sel == null) { el.innerHTML = chartType() !== 'bar' ? '<span class="hint">Podržte prst na grafu a posouváním zobrazíte hodnoty · rychlým přejetím do strany změníte období</span>' : st.scale !== 'max' ? '' : '<span class="hint">Obrys sloupce: neúplná data (méně než 90 % měření, u dne i výpadek přes 30 minut) nebo probíhající období.</span>'; return; }
   if (c.geo.fine) {
     const fo = c.fineO, pa = nearestPt(fo.a, st.sel), pb = nearestPt(fo.b, st.sel);
     const val = p => p ? fmtU(p[1], V) : 'bez dat';
@@ -2007,7 +2066,7 @@ function renderSummary() {
   }
   fcCard.hidden = !fcHtml || !!B; fcCard.innerHTML = fcHtml;
   if (!B) {
-    const items = summary(st.v, st.scale, A.h, A.d);
+    const items = summary(st.v, st.scale, A.h, A.d, A.p);
     const ex = A.ext && A.ext[st.v];
     if (ex && st.scale === 'day') for (const it of items) {
       // podrobná měření se použijí, jen když nejsou zjevně neúplná (extrém musí být aspoň takový jako z hodinových dat)
@@ -2021,7 +2080,7 @@ function renderSummary() {
   }
   const cut = Math.min(elapsedCut(A.p), elapsedCut(B.p));
   const a = cutRecs(A, cut), b = cutRecs(B, cut);
-  const ia = summary(st.v, st.scale, a.h, a.d), ib = summary(st.v, st.scale, b.h, b.d);
+  const ia = summary(st.v, st.scale, a.h, a.d, A.p, cut), ib = summary(st.v, st.scale, b.h, b.d, B.p, cut);
   const yA = periodLabel(A.p).t, yB = periodLabel(B.p).t;
   let note = '';
   if (isFinite(cut)) note = st.scale === 'day' ? `Srovnáno za stejnou dobu: 0:00–${cut}:00.` : `Srovnáno za stejný úsek: prvních ${Math.ceil(cut / 24)} ${Math.ceil(cut / 24) === 1 ? 'den' : Math.ceil(cut / 24) < 5 ? 'dny' : 'dní'}.`;
@@ -2121,29 +2180,36 @@ function dnyText(set, roky) {
   }
 }
 // neúplná data zobrazené veličiny (pokrytí pod 75 %): dny s pokrytím, v denním pohledu i hodiny; v ročním jen dny
+// poznámka o neúplných datech: neúplné hodiny (den), dny (týden, měsíc), měsíce (rok) nebo roky (Max) s pokrytím;
+// probíhající období se neuvádí (je obrysem vždy)
 function neuplHtml() {
   if (!model || !dbOn()) return '';
-  const ico0 = '<svg width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="none" stroke="#1D8FE0" stroke-width="1.2"/></svg>';
-  if (st.scale === 'max') {
-    const R = current && current.a ? current.a.Bk.filter((b, i) => current.a.neupl[i]).map(b => rokNeuplny(b.y) ? bucketName(b, 'max') : `rok ${b.y} (${fmt(rokChybi(b) * 100, 1)} % dnů)`) : [];
-    return R.length ? `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico0}<span>${esc('Neúplné roky: ' + R.join(', '))}. ${st.v === 'rain' ? 'Jejich úhrn srážek není srovnatelný s ostatními roky.' : 'Průměr se z nich nepočítá.'}</span></p></div>` : '';
-  }
-  const v = st.v, dny = [], hod = [];
+  const v = st.v, V = VARS[v], cast = [];
+  const pct = P => P.oc ? Math.round(Math.min(P.n / P.oc, 1) * 100) : 0;
+  const hm = m => m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ' ' + (m % 60) + ' min' : ''}` : m + ' min';
   for (const X of [model.A, model.B]) if (X) {
-    for (const r of X.d) if (r.neupl && r.neupl[v] != null && r.d >= ymd(X.p.s) && r.d < ymd(X.p.e)) dny.push([r.d, r.neupl[v]]);
-    if (st.scale === 'day') for (const r of X.h) if (r.neupl && r.neupl[v] != null) hod.push(r.h);
+    const pre = model.B ? periodLabel(X.p).t + ': ' : '';
+    if (st.scale === 'max' || st.scale === 'year') {
+      const B = st.scale === 'max' ? buildBuckets('max', 'bar', X.p) : Array.from({ length: 12 }, (_, m) => ({ k: 'm', m: `${X.p.s.getFullYear()}-${pad(m + 1)}` }));
+      fillBuckets(B, [], X.d);
+      const L = B.filter(b => b.recs.length && !probiha(b)).map(b => [b, pokrytiSloupce(b, v)]).filter(([, P]) => !P.uplne)
+        .map(([b, P]) => `${b.k === 'y' ? b.y : MONL[+b.m.slice(5) - 1].toLowerCase()} (${pct(P)} %)`);
+      if (L.length) cast.push(pre + (st.scale === 'max' ? 'neúplné roky: ' : 'neúplné měsíce: ') + L.join(', '));
+    } else {
+      const dny = X.d.filter(r => r.d >= ymd(X.p.s) && r.d < ymd(X.p.e) && r.d !== ymd(today()) && r.neupl && r.neupl[v] != null)
+        .map(r => { const d = parseYmd(r.d), g = r.vypadek && r.vypadek[v]; return `${d.getDate()}. ${d.getMonth() + 1}. (${r.neupl[v]} %${g ? ', výpadek ' + hm(g) : ''})`; });
+      if (dny.length) cast.push(pre + (st.scale === 'day' ? 'neúplný den ' : 'neúplné dny: ') + dny.join(', '));
+      if (st.scale === 'day') {
+        const h = X.h.filter(r => r.neupl && r.neupl[v] != null && !probiha({ k: 'h', d: r.d, h: r.h })).map(r => r.h);
+        if (h.length) cast.push(pre + 'neúplné hodiny: ' + [...new Set(h)].sort((a, b) => a - b).join(', ') + ' h');
+      }
+    }
   }
-  if (!dny.length && !hod.length) return '';
-  const roky = model.B ? model.A.p.s.getFullYear() !== model.B.p.s.getFullYear() : false;
-  const dt = d => { const x = parseYmd(d); return `${x.getDate()}. ${x.getMonth() + 1}.${roky || st.scale === 'year' ? '' : ''}`; };
-  let t;
-  if (st.scale === 'year') t = 'Neúplné dny: ' + dnyText(new Set(dny.map(x => x[0])), roky);
-  else {
-    t = dny.length ? 'Neúplné dny: ' + dny.map(([d, p]) => `${dt(d)} (${p} %)`).join(', ') : '';
-    if (hod.length) t += (t ? '; ' : '') + 'neúplné hodiny: ' + [...new Set(hod)].sort((a, b) => a - b).join(', ') + ' h';
-  }
+  if (!cast.length) return '';
+  const t = cast.join('; ').replace(/^./, c => c.toUpperCase());
+  const pr = V.kind === 'sum' ? 'Úhrn neúplného období nemusí být celý.' : V.jen === 'avg' ? 'U větru se průměr počítá i z neúplných dat.' : V.jen ? '' : 'Průměr se z neúplných dat nepočítá.';
   const ico = '<svg width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="none" stroke="#1D8FE0" stroke-width="1.2"/></svg>';
-  return `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico}<span>${esc(t.replace(/\.$/, ''))}. Průměr se z neúplných dat nepočítá (méně než 75 % měření).</span></p></div>`;
+  return `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico}<span>${esc(t)}. ${esc(pr)}</span></p></div>`;
 }
 function oprHtml() {
   if (!model) return '';
