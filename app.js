@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 114;
+const APP_VERSION = 115;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1419,8 +1419,9 @@ function drawChart(el, o) {
     // neúplný sloupec, jehož obrys není poznat (chybí nebo je nižší než 3 px): kroužek nad sloupcem (nad popiskem)
     const s0 = o.series[0];
     if (s0.neupl) s0.neupl.forEach((nu, i) => {
-      if (!nu) return; const v = s0.vals[i], top = v == null ? base : Math.min(y(v), base - 1);
-      if (v != null && base - top >= 3) return;
+      if (!nu) return; const v = s0.vals[i]; if (v == null) return; // chybějící sloupec (průměr z neúplných dat) se neznačí
+      const top = Math.min(y(v), base - 1);
+      if (base - top >= 3) return;
       const nad = lab && v != null && Number(v.toFixed(o.dec)) !== 0 ? (lab === 'h' ? 14 : txt[i].length * 5.6 + 8) : 6;
       s += `<circle cx="${f1(two ? xc(i) - w / 2 - 0.5 : xc(i))}" cy="${f1(top - nad)}" r="2.5" fill="#fff" stroke="#1D8FE0" stroke-width="1.3"/>`;
     });
