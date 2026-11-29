@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 112;
+const APP_VERSION = 113;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1416,6 +1416,14 @@ function drawChart(el, o) {
         else s += `<rect x="${f1(x)}" y="${f1(top)}" width="${f1(ww)}" height="${f1(base - top)}" rx="${Math.min(2, w / 3)}" fill="url(#${op ? 'h' : 'g'}B)"/>`;
       });
     });
+    // neúplný sloupec, jehož obrys není poznat (chybí nebo je nižší než 6 px): kroužek nad sloupcem (nad popiskem)
+    const s0 = o.series[0];
+    if (s0.neupl) s0.neupl.forEach((nu, i) => {
+      if (!nu) return; const v = s0.vals[i], top = v == null ? base : Math.min(y(v), base - 1);
+      if (v != null && base - top >= 6) return;
+      const nad = lab && v != null && Number(v.toFixed(o.dec)) !== 0 ? (lab === 'h' ? 14 : txt[i].length * 5.6 + 8) : 6;
+      s += `<circle cx="${f1(two ? xc(i) - w / 2 - 0.5 : xc(i))}" cy="${f1(top - nad)}" r="2.5" fill="#fff" stroke="#1D8FE0" stroke-width="1.3"/>`;
+    });
     if (lab) {
       s += '<g font-size="9" font-weight="600" fill="#1F2937" font-family="inherit">';
       o.series[0].vals.forEach((v, i) => {
@@ -1566,6 +1574,13 @@ function drawRange(el, a) {
     if (x.lo != null) s += `<text x="${f1(xc(i))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}">${cis(x.lo, dec)}</text>`;
   });
   s += '</g>';
+  // neúplný sloupec, jehož obrys není poznat (nižší než 6 px): kroužek nad sloupcem, případně nad popiskem maxima
+  if (a.neupl) a.neupl.forEach((nu, i) => {
+    const x = V[i]; if (!nu || x.hi == null || x.lo == null) return;
+    const top = y(x.hi), bot = Math.max(y(x.lo), top + 1.5); if (bot - top >= 6) return;
+    const popsan = jenKraj ? i === iMax : popisky;
+    s += `<circle cx="${f1(xc(i))}" cy="${f1(top - (popsan ? fs + 7 : 6))}" r="2.5" fill="#fff" stroke="#1D8FE0" stroke-width="1.3"/>`;
+  });
   if (st.sel != null && st.sel < n) s += `<line x1="${f1(xc(st.sel))}" y1="${T}" x2="${f1(xc(st.sel))}" y2="${T + plotH}" stroke="#111827" stroke-width="1" stroke-opacity="0.5"/>`;
   s += '</svg>';
   el.innerHTML = `<p class="note" style="margin:10px 0 2px">${RANGE_VARS[st.v]}: sloupec od minima do maxima, čára průměr</p>` + s;
