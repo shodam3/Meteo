@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 115;
+const APP_VERSION = 116;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1417,13 +1417,13 @@ function drawChart(el, o) {
       });
     });
     // neúplný sloupec, jehož obrys není poznat (chybí nebo je nižší než 3 px): kroužek nad sloupcem (nad popiskem)
-    const s0 = o.series[0];
+    const s0 = o.series[0], barvaY = yy => barvaGL((yy - T) / (H - Bm - T));
     if (s0.neupl) s0.neupl.forEach((nu, i) => {
       if (!nu) return; const v = s0.vals[i]; if (v == null) return; // chybějící sloupec (průměr z neúplných dat) se neznačí
       const top = Math.min(y(v), base - 1);
       if (base - top >= 3) return;
       const nad = lab && v != null && Number(v.toFixed(o.dec)) !== 0 ? (lab === 'h' ? 14 : txt[i].length * 5.6 + 8) : 6;
-      s += `<circle cx="${f1(two ? xc(i) - w / 2 - 0.5 : xc(i))}" cy="${f1(top - nad)}" r="2.5" fill="#fff" stroke="#1D8FE0" stroke-width="1.3"/>`;
+      s += `<circle cx="${f1(two ? xc(i) - w / 2 - 0.5 : xc(i))}" cy="${f1(top - nad)}" r="2.5" fill="#fff" stroke="${barvaY(top)}" stroke-width="1.4"/>`; // barva sloupce
     });
     if (lab) {
       s += '<g font-size="9" font-weight="600" fill="#1F2937" font-family="inherit">';
@@ -1580,7 +1580,7 @@ function drawRange(el, a) {
     const x = V[i]; if (!nu || x.hi == null || x.lo == null) return;
     const top = y(x.hi), bot = Math.max(y(x.lo), top + 1.5); if (bot - top >= 3) return;
     const popsan = jenKraj ? i === iMax : popisky;
-    s += `<circle cx="${f1(xc(i))}" cy="${f1(top - (popsan ? fs + 7 : 6))}" r="2.5" fill="#fff" stroke="#1D8FE0" stroke-width="1.3"/>`;
+    s += `<circle cx="${f1(xc(i))}" cy="${f1(top - (popsan ? fs + 7 : 6))}" r="2.5" fill="#fff" stroke="${tep ? tempBarva(x.hi) : barvaGL((top - T) / plotH)}" stroke-width="1.4"/>`; // barva sloupce
   });
   if (st.sel != null && st.sel < n) s += `<line x1="${f1(xc(st.sel))}" y1="${T}" x2="${f1(xc(st.sel))}" y2="${T + plotH}" stroke="#111827" stroke-width="1" stroke-opacity="0.5"/>`;
   s += '</svg>';
@@ -1629,6 +1629,16 @@ function nearestPt(pts, min, maxDist = 15) {
 }
 // barevná stupnice teploty: pořadí barev podle Windy, sytost a jas jako ostatní grafy (pevná, nezávislá na rozsahu osy)
 const TEMP_SCALE = [[-20, '#8B5CF6'], [-15, '#38C6E0'], [-10, '#22B8C9'], [-5, '#1AA3B8'], [0, '#1D8FE0'], [5, '#14C07C'], [10, '#7CC21A'], [15, '#C2C412'], [20, '#F2C200'], [25, '#F7931E'], [30, '#F0521D'], [35, '#D9341A'], [40, '#A8211A']];
+// barva přechodu v daném místě: stupnice [[poloha, '#rrggbb'], …] seřazená podle polohy
+function barvaStupnice(st0, x) {
+  const S = st0.slice().sort((a, b) => a[0] - b[0]); if (x <= S[0][0]) return S[0][1]; if (x >= S[S.length - 1][0]) return S[S.length - 1][1];
+  for (let i = 1; i < S.length; i++) if (x <= S[i][0]) {
+    const [a, ca] = S[i - 1], [b, cb] = S[i], k = (x - a) / (b - a), h = c => [1, 3, 5].map(j => parseInt(c.slice(j, j + 2), 16));
+    const A = h(ca), B = h(cb); return '#' + A.map((v, j) => Math.round(v + (B[j] - v) * k).toString(16).padStart(2, '0')).join('');
+  }
+}
+const barvaGL = f => barvaStupnice([[0, '#14C07C'], [0.55, '#10BCD3'], [1, '#1D8FE0']], f); // přechod sloupců (0 = nahoře grafu)
+const tempBarva = t => barvaStupnice(TEMP_SCALE, t);
 function tempGrad(y, id = 'gT') {
   const y1 = y(40), y2 = y(-20);
   return `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="0" y1="${y1}" x2="0" y2="${y2}">` + TEMP_SCALE.slice().reverse().map(([t, c]) => `<stop offset="${((y(t) - y1) / (y2 - y1)).toFixed(4)}" stop-color="${c}"/>`).join('') + '</linearGradient>';
