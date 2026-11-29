@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 120;
+const APP_VERSION = 121;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1528,7 +1528,9 @@ function drawRange(el, a) {
   if (!all.length) { el.innerHTML = ''; return null; }
   const W = Math.max(260, Math.floor(el.clientWidth || 340)), H = 250, R = 4, Bm = 22, T = 14, VV = VARS[st.v], tep = st.v === 'temp' || st.v === 'dew';
   // rezerva na popisky nad nejvyšším a pod nejnižším sloupcem
-  const mn0 = Math.min(...all), mx0 = Math.max(...all), pad = (mx0 - mn0) * 0.1 + 0.5;
+  // měsíční graf teploty: svislé popisky maxima a minima u každého sloupce (potřebují víc místa nad a pod sloupci)
+  const VERT = st.scale === 'month' && st.v === 'temp';
+  const mn0 = Math.min(...all), mx0 = Math.max(...all), pad = (mx0 - mn0) * (VERT ? 0.32 : 0.1) + 0.5;
   const sc = nice(mn0 - pad, VV.cap != null ? Math.min(VV.cap, mx0 + pad) : mx0 + pad, false, VV.cap);
   const tdec = sc.step < 1 ? 1 : 0;
   const L = Math.max(20, Math.max(...sc.ticks.map(t => fmt(t, tdec).length)) * 5.6 + 6), slot = (W - L - R) / n, plotH = H - T - Bm;
@@ -1575,11 +1577,15 @@ function drawRange(el, a) {
   // popisky maxim a minim
   s += `<g font-size="${fs}" fill="#374151" font-family="inherit" text-anchor="middle">`;
   // u dne a měsíce (hustě vedle sebe) jen nejvyšší maximum a nejnižší minimum období
-  const jenKraj = st.scale === 'day' || st.scale === 'month';
+  const jenKraj = (st.scale === 'day' || st.scale === 'month') && !VERT;
   let iMax = -1, iMin = -1;
   V.forEach((x, i) => { if (x.hi != null && (iMax < 0 || x.hi > V[iMax].hi)) iMax = i; if (x.lo != null && (iMin < 0 || x.lo < V[iMin].lo)) iMin = i; });
   if (jenKraj) { dec = Math.min(VV.dec, 1); }
-  if (popisky || jenKraj) V.forEach((x, i) => {
+  if (VERT) { const dv = Math.min(VV.dec, 1); V.forEach((x, i) => {
+    if (x.hi != null) s += `<text transform="translate(${f1(xc(i) + fs * 0.35)},${f1(y(x.hi) - 3)}) rotate(-90)" text-anchor="start">${cis(x.hi, dv)}</text>`;
+    if (x.lo != null) s += `<text transform="translate(${f1(xc(i) + fs * 0.35)},${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + 3)}) rotate(-90)" text-anchor="end">${cis(x.lo, dv)}</text>`;
+  }); }
+  else if (popisky || jenKraj) V.forEach((x, i) => {
     if (jenKraj) {
       if (i === iMax) s += `<text x="${f1(Math.min(W - R - 12, Math.max(L + 12, xc(i))))}" y="${f1(y(x.hi) - 3)}" font-weight="600">${cis(x.hi, dec)}</text>`;
       if (i === iMin) s += `<text x="${f1(Math.min(W - R - 12, Math.max(L + 12, xc(i))))}" y="${f1(Math.max(y(x.lo), y(x.hi) + 1.5) + fs + 1)}" font-weight="600">${cis(x.lo, dec)}</text>`;
