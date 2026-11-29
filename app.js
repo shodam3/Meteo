@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 122;
+const APP_VERSION = 123;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1526,11 +1526,12 @@ function drawRange(el, a) {
   const n = a.Bk.length, V = a.vals.map(x => x || {}), all = [];
   V.forEach(x => { for (const k of ['hi', 'lo', 'avg']) if (x[k] != null) all.push(x[k]); });
   if (!all.length) { el.innerHTML = ''; return null; }
-  const W = Math.max(260, Math.floor(el.clientWidth || 340)), H = 250, R = 4, Bm = 22, T = 14, VV = VARS[st.v], tep = st.v === 'temp' || st.v === 'dew';
-  // rezerva na popisky nad nejvyšším a pod nejnižším sloupcem
-  // měsíční graf teploty: svislé popisky maxima a minima u každého sloupce (potřebují víc místa nad a pod sloupci)
   const VERT = st.scale === 'month' && st.v === 'temp';
-  const mn0 = Math.min(...all), mx0 = Math.max(...all), pad = (mx0 - mn0) * (VERT ? 0.32 : 0.1) + 0.5;
+  const W = Math.max(260, Math.floor(el.clientWidth || 340)), H = VERT ? 380 : 250, R = 4, Bm = 22, T = 14, VV = VARS[st.v], tep = st.v === 'temp' || st.v === 'dew';
+  // rezerva na popisky nad nejvyšším a pod nejnižším sloupcem
+  // měsíční graf teploty: svislé popisky maxima a minima u každého sloupce; graf je vyšší a rezerva osy
+  // odpovídá asi 34 px nad a pod sloupci (místo na popisky)
+  const mn0 = Math.min(...all), mx0 = Math.max(...all), pad = (mx0 - mn0) * (VERT ? 34 / (H - T - Bm - 68) : 0.1) + 0.5;
   const sc = nice(mn0 - pad, VV.cap != null ? Math.min(VV.cap, mx0 + pad) : mx0 + pad, false, VV.cap);
   const tdec = sc.step < 1 ? 1 : 0;
   const L = Math.max(20, Math.max(...sc.ticks.map(t => fmt(t, tdec).length)) * 5.6 + 6), slot = (W - L - R) / n, plotH = H - T - Bm;
