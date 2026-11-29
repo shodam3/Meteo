@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 121;
+const APP_VERSION = 122;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1600,7 +1600,7 @@ function drawRange(el, a) {
     const x = V[i]; if (!nu || x.hi == null || x.lo == null) return;
     const top = y(x.hi), bot = Math.max(y(x.lo), top + 1.5); if (bot - top >= 3) return;
     const popsan = jenKraj ? i === iMax : popisky;
-    s += `<circle cx="${f1(xc(i))}" cy="${f1(top - (popsan ? fs + 7 : 6))}" r="2.5" fill="#fff" stroke="${tep ? tempBarva(x.hi) : barvaGL((top - T) / plotH)}" stroke-width="1.4"/>`; // barva sloupce
+    s += `<circle cx="${f1(xc(i))}" cy="${f1(top - (VERT ? cis(x.hi, 1).length * fs * 0.56 + 9 : popsan ? fs + 7 : 6))}" r="2.5" fill="#fff" stroke="${tep ? tempBarva(x.hi) : barvaGL((top - T) / plotH)}" stroke-width="1.4"/>`; // barva sloupce
   });
   if (st.sel != null && st.sel < n) s += `<line x1="${f1(xc(st.sel))}" y1="${T}" x2="${f1(xc(st.sel))}" y2="${T + plotH}" stroke="#111827" stroke-width="1" stroke-opacity="0.5"/>`;
   s += '</svg>';
