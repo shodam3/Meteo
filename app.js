@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 129;
+const APP_VERSION = 130;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -1644,12 +1644,25 @@ function monoPath(P) {
   }
   return d;
 }
-// rozdělení na souvislé úseky (mezera v měření delší než 20 minut čáru přeruší)
-function segments(pts, gap = 20) {
+// rozdělení na souvislé úseky (mezera v měření delší než 30 minut čáru přeruší, stejně jako se od 30 minut doplňují data)
+function segments(pts, gap = 30) {
   const out = []; let cur = [];
   // poslední aktuální měření se ke křivce připojí vždy, i po delší mezeře
   pts.forEach((p, i) => { if (cur.length && p[0] - cur[cur.length - 1][0] > gap && !(pts.live && i === pts.length - 1)) { out.push(cur); cur = []; } cur.push(p); });
   if (cur.length) out.push(cur);
+  return out;
+}
+// vyhlazení klouzavým průměrem přes 1 hodinu (±30 minut kolem bodu); příznak úpravy a živé měření zůstávají
+function vyhlad(pts, pul = 30) {
+  const out = []; let a = 0, b = 0, sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const t = pts[i][0];
+    while (b < pts.length && pts[b][0] <= t + pul) sum += pts[b++][1];
+    while (pts[a][0] < t - pul) sum -= pts[a++][1];
+    const v = Math.round(sum / (b - a) * 100) / 100;
+    out.push(pts[i][2] ? [t, v, 1] : [t, v]);
+  }
+  if (pts.live) out.live = true;
   return out;
 }
 function nearestPt(pts, min, maxDist = 15) {
@@ -1703,7 +1716,8 @@ function drawFine(el, o) {
   const ISZ = (W - 40) / 24 >= 18 ? 19 : 15, IR = o.arrows ? (o.bft ? 29 : 18) : o.icons ? ISZ + 3 : 0; T += IR; // větší ikony jen na širokém displeji
   const sc = st.v === 'temp' || st.v === 'dew' ? nice5(mn, mx, 0.3) : nice(mn, mx, o.zero, o.cap), plotH = H - T - Bm;
   const tdec = sc.step < 1 ? (sc.step < 0.1 ? 2 : 1) : (sc.step % 1 ? 1 : 0);
-  const L = Math.max(20, Math.max(...sc.ticks.map(t => fmt(t, tdec).length)) * 5.6 + 6), slot = (W - L - R) / 24;
+  const DNY = o.days || 1, NH = 24 * DNY; // týden: 7 dní za sebou, minuty od začátku týdne
+  const L = Math.max(20, Math.max(...sc.ticks.map(t => fmt(t, tdec).length)) * 5.6 + 6), slot = (W - L - R) / NH;
   const x = mi => L + slot * mi / 60, y = v => T + (sc.hi - v) / (sc.hi - sc.lo) * plotH, f1 = v => Math.round(v * 10) / 10;
   const px = pts => pts.map(p => [x(p[0]), y(p[1])]);
   let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.aria || 'Graf')}">`;
@@ -1718,7 +1732,11 @@ function drawFine(el, o) {
     const yy = f1(y(t));
     s += `<line x1="${L}" y1="${yy}" x2="${W - R}" y2="${yy}" stroke="${t === 0 && sc.lo < 0 ? '#9CA3AF' : '#E5E7EB'}" stroke-width="1"/><text x="${L - 3}" y="${yy + 3.5}" text-anchor="end">${fmt(t, tdec)}</text>`;
   }
-  for (let h = 0; h < 24; h++) {
+  if (DNY > 1) for (let d = 0; d < DNY; d++) {
+    if (d > 0) s += `<line x1="${f1(x(d * 1440))}" y1="${T}" x2="${f1(x(d * 1440))}" y2="${T + plotH}" stroke="#E5E7EB" stroke-dasharray="2 3"/>`;
+    s += `<text x="${f1(x(d * 1440 + 720))}" y="${H - 6}" text-anchor="middle" font-size="11">${esc((o.dayLabels || [])[d] || '')}</text>`;
+  }
+  else for (let h = 0; h < 24; h++) {
     if (h % 6 === 0 && h > 0) s += `<line x1="${f1(x(h * 60))}" y1="${T}" x2="${f1(x(h * 60))}" y2="${T + plotH}" stroke="#E5E7EB" stroke-dasharray="2 3"/>`;
     if (h % 3 === 0) s += `<text x="${f1(x(h * 60))}" y="${H - 6}" text-anchor="middle" font-size="11">${h}h</text>`;
   }
@@ -1749,7 +1767,7 @@ function drawFine(el, o) {
   }
   s += '</svg>';
   el.innerHTML = s;
-  return { L, slot, n: 24, fine: true };
+  return { L, slot, n: NH, fine: true, maxMi: DNY * 1440 - 1 };
 }
 
 function xAxis(scale, type, B) {
@@ -1797,7 +1815,7 @@ function renderControls() {
   for (const b of $('scales').children) { const on = b.dataset.s === st.scale; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   for (const b of $('types').children) { const on = b.dataset.t === chartType(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
   const V = VARS[st.v];
-  $('modes').style.visibility = V.kind === 'sum' || (st.scale === 'day' && chartType() === 'line' && !V.jen) ? 'hidden' : '';
+  $('modes').style.visibility = V.kind === 'sum' || ((st.scale === 'day' || st.scale === 'week') && chartType() === 'line' && !V.jen) ? 'hidden' : '';
   $('types').style.visibility = jenSloupce() ? 'hidden' : '';
   for (const b of $('modes').children) { const on = b.dataset.m === curMode(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.hidden = V.jen ? b.dataset.m !== V.jen : b.dataset.m === 'min' && !!V.noMin; }
   $('modes').className = 'seg small ' + (V.jen ? 's1' : V.noMin ? 's2m' : 's3'); // vítr a nárazy: jediné trvale stisknuté tlačítko
@@ -1833,7 +1851,11 @@ async function refresh() {
     const [h, d, det] = await Promise.all([needH ? getRange('hourly', p.s, p.e).then(x => !db && st.v === 'rain' ? applyRain5(x) : x) : [], getRange('daily', p.s, p.e),
       wantDet ? dayDetail(ymd(p.s)).catch(() => null) : null]);
     if (!db) await ecoPatch(h, d);
-    return { p, h, d, ext: det && det.ext ? det.ext : null, fine: det && det.fine && det.fine.t.length ? det.fine : null };
+    // čárový graf týdne: podrobná měření všech dní týdne (budoucí dny null)
+    const wk = st.scale === 'week' && chartType() === 'line' && p.s <= today()
+      ? await Promise.all(Array.from({ length: 7 }, (_, i) => addDays(p.s, i)).map(x => x > today() ? null : dayDetail(ymd(x)).then(r => r && r.fine && r.fine.t.length ? r.fine : null).catch(() => null)))
+      : null;
+    return { p, h, d, wk, ext: det && det.ext ? det.ext : null, fine: det && det.fine && det.fine.t.length ? det.fine : null };
   };
   setBusy(1);
   // když načítání trvá, nenechávat v grafu data předchozího období
@@ -1939,6 +1961,36 @@ function chartOpts(a, b) {
       : cfg.lat == null ? 'Čekám na polohu stanice…' : 'Načítám předpověď…';
     return fo;
   }
+  // čárový graf týdne z pětiminutových měření, vyhlazený klouzavým průměrem přes 1 hodinu (srážky součtem od začátku týdne bez vyhlazení)
+  if (st.scale === 'week' && type === 'line' && model.A.wk) {
+    const wkPts = (X, live) => {
+      if (!X || !X.wk) return null;
+      const rain = st.v === 'rain', pts = []; let off = 0;
+      X.wk.forEach((F, i) => {
+        if (!F) return;
+        const vv = F.v[st.v] || [], fl = (F.opr || {})[st.v]; let last = null;
+        ((st.v === 'press' && F.tp) || F.t).forEach((t, j) => {
+          const v = vv[j]; if (v == null) return;
+          const val = rain ? r2(v + off) : v; pts.push(fl && fl[j] ? [i * 1440 + t, val, 1] : [i * 1440 + t, val]); if (rain) last = v;
+        });
+        if (rain && last != null) off += last;
+      });
+      const ti = dayDiff(X.p.s, today());
+      if (live && ti >= 0 && ti < 7 && cur && String(cur.obsTimeLocal || '').startsWith(ymd(today()))) {
+        const m = cur.metric || {}, cv = num({ temp: m.temp, dew: m.dewpt, hum: cur.humidity, press: m.pressure, wind: m.windSpeed, gust: m.windGust, solar: cur.solarRadiation, uv: cur.uv, rain: m.precipTotal }[st.v]);
+        const ct = String(cur.obsTimeLocal).slice(11, 16).split(':').map(Number), mi = ti * 1440 + ct[0] * 60 + ct[1];
+        if (cv != null && (!pts.length || mi > pts[pts.length - 1][0] + 2)) { pts.push([mi, st.v === 'rain' ? r2(cv + off) : cv]); pts.live = true; }
+      }
+      if (!pts.length) return null;
+      return st.v === 'rain' ? pts : vyhlad(pts);
+    };
+    const dayLabels = Array.from({ length: 7 }, (_, i) => DOW[addDays(model.A.p.s, i).getDay()]);
+    const fo = { fine: true, days: 7, dayLabels, start: model.A.p.s, thin: st.v === 'wind' || st.v === 'gust', cap: V.cap, a: wkPts(model.A, !b), b: b ? wkPts(model.B, false) : null, zero: !!V.zero, dec: V.dec, sel: st.sel, aria: `${V.n}, ${periodLabel(model.A.p).t}` };
+    if (b && isFinite(cutAB) && cutAB < 168) fo.dimFromMin = cutAB * 60;
+    const ti = dayDiff(model.A.p.s, today());
+    if (!b && ti >= 0 && ti < 7) { const nw = new Date(); fo.now = ti * 1440 + nw.getHours() * 60 + nw.getMinutes(); }
+    return fo;
+  }
   // probíhající hodina, den, měsíc či rok se ve sloupcovém grafu kreslí obrysem (označí se jako neúplné v draw)
   if (fcApplicable() && type === 'line') {
     o.fc = fcSeries(model.fc || {}, a.Bk, st.v);
@@ -1956,7 +2008,7 @@ function chartOpts(a, b) {
     : cfg.lat == null ? 'Čekám na polohu stanice…' : 'Načítám předpověď…';
   return o;
 }
-// neúplná data (pokrytí pod 75 %): v čárovém grafu po hodinách mezera, jinak bez průměru (jen maximum a minimum);
+// neúplná data (pokrytí pod 90 %): v čárovém grafu po hodinách mezera (dnes se čárový graf týdne kreslí z pětiminutových dat), jinak bez průměru (jen maximum a minimum);
 // ve sloupcovém grafu se průměr nekreslí a maximum / minimum je jen obrysem (drawChart podle neupl);
 // týden je neúplný, když má aspoň jeden neúplný den; měsíc v ročním sloupcovém grafu, když má neúplný nebo chybějící den;
 // probíhající období je ve sloupcovém grafu také neúplné
@@ -2037,7 +2089,7 @@ function draw() {
   const a = mk(A), b = B ? mk(B) : null;
   if (st.scale === 'day' && chartType() === 'bar' && VARS[st.v].kind === 'max') { fineHours(a, A); if (b) fineHours(b, B); }
   if (!B && st.scale === 'day' && chartType() === 'bar') liveHour(a);
-  if (st.sel != null && !(st.scale === 'day' && chartType() === 'line') && st.sel >= Math.max(a.Bk.length, b ? b.Bk.length : 0)) st.sel = null;
+  if (st.sel != null && !((st.scale === 'day' || st.scale === 'week') && chartType() === 'line') && st.sel >= Math.max(a.Bk.length, b ? b.Bk.length : 0)) st.sel = null;
   const o = chartOpts(a, b);
   current = { a, b, fc: o.fc || null, fineO: o.fine ? o : null, geo: o.fine ? drawFine($('chart'), o) : drawChart($('chart'), o) };
   // nad sloupcovým grafem ještě graf rozpětí (zatím bez srovnání)
@@ -2079,7 +2131,8 @@ function renderInfo() {
   if (c.geo.fine) {
     const fo = c.fineO, pa = nearestPt(fo.a, st.sel), pb = nearestPt(fo.b, st.sel);
     const val = p => p ? fmtU(p[1], V) : 'bez dat';
-    let t = `<div class="il a"><b>${hhmm(pa ? pa[0] : st.sel)}</b> · ${val(pa)}${V.kind === 'sum' ? ' od půlnoci' : ''}</div>`;
+    const kdy = mi => { if (!fo.days) return hhmm(mi); const d = addDays(fo.start, Math.floor(mi / 1440)); return `${DOW[d.getDay()]} ${d.getDate()}. ${d.getMonth() + 1}. ${hhmm(mi % 1440)}`; };
+    let t = `<div class="il a"><b>${kdy(pa ? pa[0] : st.sel)}</b> · ${val(pa)}${V.kind === 'sum' ? (fo.days ? ' od začátku týdne' : ' od půlnoci') : ''}${fo.days && V.kind !== 'sum' ? ' <span class="muted">(vyhlazeno)</span>' : ''}</div>`;
     if (fo.b) t += `<div class="il b"><b>${esc(periodLabel(model.B.p).t)}</b> · ${val(pb)}</div>`;
     const fcs = (fo.fc || []).map(f => { const q = nearestPt(f.pts, st.sel, 30); return q ? { f, q } : null; }).filter(Boolean);
     if (fcs.length) t += `<div class="muted" style="font-size:12px;margin-top:2px">Předpověď ${hhmm(fcs[0].q[0])}: ${fcs.map(({ f, q }) => `<span style="color:${f.color};font-weight:600">${esc(f.n)}</span> ${fmt(q[1], V.dec)}`).join(' · ')}</div>`;
@@ -2488,14 +2541,16 @@ function navigate(which, d) {
   st.sel = null; refresh();
 }
 const zoomed = () => !!(window.visualViewport && window.visualViewport.scale > 1.02);
+// čárový graf týdne bez načtených podrobných měření (po přepnutí ze sloupcového grafu nebo jiné veličiny)
+const chybiTyden = () => st.scale === 'week' && chartType() === 'line' && !!model && (!model.A.wk || (!!model.B && !model.B.wk)) && model.A.p.s <= today();
 function bindUI() {
   $('vars').addEventListener('click', e => {
     const b = e.target.closest('[data-v]'); if (!b) return;
     st.v = b.dataset.v; st.sel = null; saveView();
-    if ((st.v === 'rain' && (st.scale === 'day' || st.scale === 'week')) || ((st.v === 'wind' || st.v === 'gust') && iconsWanted() && !(model && model.windFc))) refresh(); else { renderControls(); draw(); fillFc(); }
+    if ((st.v === 'rain' && (st.scale === 'day' || st.scale === 'week')) || chybiTyden() || ((st.v === 'wind' || st.v === 'gust') && iconsWanted() && !(model && model.windFc))) refresh(); else { renderControls(); draw(); fillFc(); }
   });
   $('scales').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b || b.dataset.s === st.scale) return; st.scale = b.dataset.s; if (st.scale === 'max') st.cmp = null; st.sel = null; saveView(); refresh(); });
-  $('types').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; st.charts[st.v] = b.dataset.t; st.sel = null; saveView(); renderControls(); draw(); });
+  $('types').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; st.charts[st.v] = b.dataset.t; st.sel = null; saveView(); if (chybiTyden()) refresh(); else { renderControls(); draw(); } });
   $('modes').addEventListener('click', e => { const b = e.target.closest('[data-m]'); if (!b) return; st.modes[st.v] = b.dataset.m; saveView(); renderControls(); draw(); });
   $('navs').addEventListener('click', e => {
     const pk = e.target.closest('[data-pick]'); if (pk) { openPicker(pk.dataset.pick); return; }
@@ -2528,7 +2583,7 @@ function bindUI() {
     if (!current || !current[gk]) return;
     const r = ch.getBoundingClientRect(), g = current[gk];
     if (g.fine) {
-      let mi = Math.max(0, Math.min(1439, (x - r.left - g.L) / g.slot * 60));
+      let mi = Math.max(0, Math.min(g.maxMi || 1439, (x - r.left - g.L) / g.slot * 60));
       const fo = current.fineO, p = nearestPt(fo && fo.a, mi) || nearestPt(fo && fo.b, mi);
       mi = p ? p[0] : Math.round(mi / 5) * 5;
       if (mi !== st.sel) { st.sel = mi; drawGraphOnly(); }
