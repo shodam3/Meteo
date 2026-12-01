@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 130;
+const APP_VERSION = 131;
 let rainSrc = '';
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
@@ -689,7 +689,8 @@ function monthState(ymStr) {
 function getMonth(kind, ymStr) {
   const k = kind + '/' + ymStr;
   if (inflight.has(k)) return inflight.get(k);
-  const p = dbIdx().then(I => I ? loadMonthDb(kind, ymStr, I) : loadMonth(kind, ymStr).then(opravRecs).then(posunRecs)).finally(() => inflight.delete(k));
+  // bez databáze se data berou z Weather Underground bez doplnění: trvalé upozornění nad grafem, dokud se databáze nenačte
+  const p = dbIdx().then(I => { $('dbwarn').hidden = !!I || !gh.ready(); return I; }).then(I => I ? loadMonthDb(kind, ymStr, I) : loadMonth(kind, ymStr).then(opravRecs).then(posunRecs)).finally(() => inflight.delete(k));
   inflight.set(k, p); return p;
 }
 async function loadMonth(kind, ymStr) {
