@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 132;
+const APP_VERSION = 133;
 let rainSrc = '';
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
@@ -2096,7 +2096,7 @@ function neuplHtml() {
   const t = cast.join('; ').replace(/^./, c => c.toUpperCase());
   const pr = V.kind === 'sum' ? 'Úhrn neúplného období nemusí být celý.' : V.jen === 'avg' ? 'U větru se průměr počítá i z neúplných dat.' : V.jen ? '' : 'Průměr se z neúplných dat nepočítá.';
   const ico = '<svg width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="none" stroke="#1D8FE0" stroke-width="1.2"/></svg>';
-  return `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico}<span>${esc(t)}. ${esc(pr)}</span></p></div>`;
+  return `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico}<span>${esc(t)}${t.endsWith('.') ? '' : '.'} ${esc(pr)}</span></p></div>`;
 }
 function oprHtml() {
   if (!model) return '';
