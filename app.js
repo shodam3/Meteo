@@ -1,6 +1,5 @@
 'use strict';
-const APP_VERSION = 133;
-let rainSrc = '';
+const APP_VERSION = 134;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -1383,7 +1382,7 @@ function drawRange(el, a) {
   });
   if (st.sel != null && st.sel < n) s += `<line x1="${f1(xc(st.sel))}" y1="${T}" x2="${f1(xc(st.sel))}" y2="${T + plotH}" stroke="#111827" stroke-width="1" stroke-opacity="0.5"/>`;
   s += '</svg>';
-  el.innerHTML = `<p class="note" style="margin:10px 0 2px">${RANGE_VARS[st.v]}: sloupec od minima do maxima, čára průměr</p>` + s;
+  el.innerHTML = s;
   return { L, slot, n };
 }
 function drawRange2() {
@@ -1617,8 +1616,6 @@ async function refresh() {
   const needH = st.scale === 'day' || st.scale === 'week';
   const load = async p => {
     const wantDet = st.scale === 'day' && p.s <= today();
-    // srážky po hodinách, tlak z Ecowittu i opravy jsou už v datech databáze
-    rainSrc = '';
     const [h, d, det] = await Promise.all([needH ? getRange('hourly', p.s, p.e) : [], getRange('daily', p.s, p.e),
       wantDet ? dayDetail(ymd(p.s)).catch(() => null) : null]);
     // čárový graf týdne: podrobná měření všech dní týdne (budoucí dny null)
@@ -1896,13 +1893,16 @@ function fcTableHtml(fc, Bk, v, title) {
 
 function renderInfo() {
   const el = $('info'), c = current, V = VARS[st.v];
-  // bez vybrané hodnoty nic, jen v období Max vysvětlivka obrysu
-  if (!c || !c.geo || st.sel == null) { el.innerHTML = chartType() !== 'bar' || st.scale !== 'max' ? '' : '<span class="hint">Obrys sloupce: neúplná data (méně než 90 % měření, u dne i výpadek přes 30 minut) nebo probíhající období.</span>'; return; }
+  // bez vybrané hodnoty nic, jen pod sloupcovým grafem s obrysem vysvětlivka obrysu
+  if (!c || !c.geo || st.sel == null) {
+    const obrys = chartType() === 'bar' && c && [c.a, c.b].some(x => x && x.neupl && x.neupl.some(Boolean));
+    el.innerHTML = obrys ? '<span class="hint">Obrys sloupce: neúplná data nebo probíhající období.</span>' : ''; return;
+  }
   if (c.geo.fine) {
     const fo = c.fineO, pa = nearestPt(fo.a, st.sel), pb = nearestPt(fo.b, st.sel);
     const val = p => p ? fmtU(p[1], V) : 'bez dat';
     const kdy = mi => { if (!fo.days) return hhmm(mi); const d = addDays(fo.start, Math.floor(mi / 1440)); return `${DOW[d.getDay()]} ${d.getDate()}. ${d.getMonth() + 1}. ${hhmm(mi % 1440)}`; };
-    let t = `<div class="il a"><b>${kdy(pa ? pa[0] : st.sel)}</b> · ${val(pa)}${V.kind === 'sum' ? (fo.days ? ' od začátku týdne' : ' od půlnoci') : ''}${fo.days && V.kind !== 'sum' ? ' <span class="muted">(vyhlazeno)</span>' : ''}</div>`;
+    let t = `<div class="il a"><b>${kdy(pa ? pa[0] : st.sel)}</b> · ${val(pa)}${V.kind === 'sum' ? (fo.days ? ' od začátku týdne' : ' od půlnoci') : ''}</div>`;
     if (fo.b) t += `<div class="il b"><b>${esc(periodLabel(model.B.p).t)}</b> · ${val(pb)}</div>`;
     const fcs = (fo.fc || []).map(f => { const q = nearestPt(f.pts, st.sel, 30); return q ? { f, q } : null; }).filter(Boolean);
     if (fcs.length) t += `<div class="muted" style="font-size:12px;margin-top:2px">Předpověď ${hhmm(fcs[0].q[0])}: ${fcs.map(({ f, q }) => `<span style="color:${f.color};font-weight:600">${esc(f.n)}</span> ${fmt(q[1], V.dec)}`).join(' · ')}</div>`;
@@ -1954,10 +1954,9 @@ function renderSummary() {
       if (it.id === 'min' && ex.lo != null && (it.val == null || ex.lo <= it.val + 0.3)) { it.val = ex.lo; it.atText = 'v ' + ex.loT; }
     }
     if (!A.d.length && !A.h.length) { el.innerHTML = '<p class="note">Pro toto období nejsou žádná data.</p>'; return; }
-    const src = st.v === 'rain' && (st.scale === 'day' || st.scale === 'week') && rainSrc ? `<p class="note" style="margin:10px 0 0">${esc(rainSrc)}</p>` : '';
     const pk = items.find(x => x.id === 'pok'), zaz = pk ? zazHtml(fmt(pk.val, pk.dec) + ' %') : '';
     items.splice(items.indexOf(pk), pk ? 1 : 0);
-    el.innerHTML = '<div class="tiles">' + items.map(it => `<div class="st"><span class="l">${esc(it.l)}</span><span class="v ${it.cls || ''}">${fmt(it.val, it.dec)}${it.val != null && it.u ? ' ' + esc(it.u) : ''}</span><span class="n">${esc(it.atText || (it.at ? fmtAt(it.at, st.scale) : (it.n || '')))}</span></div>`).join('') + '</div>' + src + oprHtml() + zaz;
+    el.innerHTML = '<div class="tiles">' + items.map(it => `<div class="st"><span class="l">${esc(it.l)}</span><span class="v ${it.cls || ''}">${fmt(it.val, it.dec)}${it.val != null && it.u ? ' ' + esc(it.u) : ''}</span><span class="n">${esc(it.atText || (it.at ? fmtAt(it.at, st.scale) : (it.n || '')))}</span></div>`).join('') + '</div>' + oprHtml() + zaz;
     return;
   }
   const cut = Math.min(elapsedCut(A.p), elapsedCut(B.p));
@@ -2094,9 +2093,8 @@ function neuplHtml() {
   }
   if (!cast.length) return '';
   const t = cast.join('; ').replace(/^./, c => c.toUpperCase());
-  const pr = V.kind === 'sum' ? 'Úhrn neúplného období nemusí být celý.' : V.jen === 'avg' ? 'U větru se průměr počítá i z neúplných dat.' : V.jen ? '' : 'Průměr se z neúplných dat nepočítá.';
   const ico = '<svg width="14" height="14" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="none" stroke="#1D8FE0" stroke-width="1.2"/></svg>';
-  return `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico}<span>${esc(t)}${t.endsWith('.') ? '' : '.'} ${esc(pr)}</span></p></div>`;
+  return `<div class="opr"><h3>Neúplná data v tomto období</h3><p>${ico}<span>${esc(t)}${t.endsWith('.') ? '' : '.'}</span></p></div>`;
 }
 function oprHtml() {
   if (!model) return '';
