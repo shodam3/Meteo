@@ -1,6 +1,8 @@
 'use strict';
-const APP_VERSION = 131;
+const APP_VERSION = 132;
 let rainSrc = '';
+// databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
+let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
 
 // ---------- pomocné funkce ----------
@@ -158,6 +160,7 @@ const ecoPath = d => `eco/${d.slice(0, 4)}/${d.slice(5, 7)}/${d}.json`;
 const ECO_COLS = ['minuta', 'tlak_absolutni', 'tlak_relativni', 'teplota', 'vlhkost', 'rosny_bod', 'vitr', 'narazy', 'smer', 'zareni', 'uv', 'srazky_den'];
 const ECO_SRC = [['pressure', 'absolute'], ['pressure', 'relative'], ['outdoor', 'temperature'], ['outdoor', 'humidity'], ['outdoor', 'dew_point'],
   ['wind', 'wind_speed'], ['wind', 'wind_gust'], ['wind', 'wind_direction'], ['solar_and_uvi', 'solar'], ['solar_and_uvi', 'uvi'], ['rainfall', 'daily']];
+let upChain = Promise.resolve();
 function ecoUpload(d, e) {
   if (!gh.ready() || !e || !e.t.length) return;
   const path = ecoPath(d), last = LS.get('meteo.up', {});
@@ -216,33 +219,6 @@ async function ecoBackfill() {
     const k = ymd(d), c = await idb.get('eco5/' + k);
     if (c && c.rows && c.final && c.ghDone) continue;
     await ecoDay(k);
-  }
-}
-// souhrn tlaku z Ecowittu po hodinách nebo za celý den: [max, min, průměr]
-function ecoAgg(eco, h) {
-  const xs = eco.p.filter((v, i) => h == null || Math.floor(eco.t[i] / 60) === h);
-  if (!xs.length) return null;
-  return [Math.max(...xs), Math.min(...xs), r2(xs.reduce((a, b) => a + b, 0) / xs.length)];
-}
-// tlak v hodinových a denních záznamech nahradí přepočtem z Ecowittu
-async function ecoPatch(h, d) {
-  if (!ecoReady()) return;
-  const days = [...new Set([...h, ...d].map(r => r.d))].filter(x => x >= cfg.ecoFrom && x <= ymd(today()));
-  for (const day of days) {
-    // od začátku Ecowittu se tlak z WU nepoužívá; jen v první den zůstává tlak z WU do prvního měření z Ecowittu
-    const eco = await ecoDay(day), none = [null, null, null];
-    const cutH = day === cfg.ecoFrom ? (eco && eco.t.length ? Math.floor(eco.t[0] / 60) : 24) : 0;
-    const wuH = h.filter(r => r.d === day && r.h < cutH && r.press && r.press[0] != null);
-    for (const r of h) if (r.d === day && r.h >= cutH) r.press = (eco && ecoAgg(eco, r.h)) || none;
-    for (const r of d) if (r.d === day) {
-      if (cutH >= 24) continue;
-      const e = eco && ecoAgg(eco);
-      if (!cutH) { r.press = e || none; continue; }
-      if (!wuH.length) { if (e) r.press = e; continue; }
-      const his = wuH.map(x => x.press[0]).concat(e ? [e[0]] : []), los = wuH.map(x => x.press[1]).concat(e ? [e[1]] : []);
-      const avs = wuH.map(x => x.press[2]).concat(e ? eco.p : []);
-      r.press = [Math.max(...his), Math.min(...los), r2(avs.reduce((a, b) => a + b, 0) / avs.length)];
-    }
   }
 }
 // v podrobných datech dne nahradí tlak hodnotou z Ecowittu (nejbližší měření do 6 minut)
@@ -329,74 +305,6 @@ function posunUsek(d, m0, m1, krok) {
 }
 const posunVal = (v, o) => v == null ? v : r2(v + o);
 const srazkyOpr = () => (opravy && opravy.srazky) || [];
-// vyřazení a odečtené srážky v hodinových a denních datech (při zobrazení, uložená data jsou původní)
-const VYR_NORM = { teplota: ['temp'], vlhkost: ['hum'], 'rosný bod': ['dew'], vítr: ['wind', 'dir'], nárazy: ['gust'], tlak: ['press'], záření: ['solar'], UV: ['uv'], srážky: [] };
-VYR_NORM['venkovní'] = [...VYR_NORM.teplota, ...VYR_NORM.vlhkost, ...VYR_NORM['rosný bod'], ...VYR_NORM.vítr, ...VYR_NORM.nárazy];
-// přepočtené souhrny (opravene.json, vytváří skript prepocet_oprav.py v úložišti dat): hodinové a denní souhrny dnů
-// s vyřazenými měřeními spočtené znovu z pětiminutových dat; u těchto dnů nahrazují vyřazení podle úseků
-let opravene = null, opravIdx = null;
-function prepocet() {
-  if (!opravene) return null;
-  if (!opravIdx || opravIdx.src !== opravene) opravIdx = { src: opravene, pokryte: new Set(opravene.pokryte_dny || []), hodiny: opravene.hodiny || {}, dny: opravene.dny || {} };
-  return opravIdx;
-}
-function opravRecs(recs) {
-  if (!Array.isArray(recs) || !recs.length) return recs;
-  const raw = recs.raw, d0 = recs[0].d, d1 = recs[recs.length - 1].d;
-  // denní souhrny se nevyřazují (stejně jako dřív při stahování), hodinové záznamy ano: hodina se vyřadí, když do ní úsek zasahuje
-  const vy = ((opravy && opravy.vyradit) || []).filter(k => k.do.slice(0, 10) >= d0 && k.od.slice(0, 10) <= d1);
-  const sr = raw ? srazkyOpr().filter(k => k.den >= d0 && k.den <= d1) : [];
-  if (!vy.length && !sr.length) return recs;
-  const P = vy.length ? prepocet() : null;
-  return recs.map(r => {
-    let out = r; const cp = () => { if (out === r) out = { ...r }; };
-    if (P && P.pokryte.has(r.d)) {
-      // přepočtené hodnoty nahradí původní a vyznačí se jako opravené
-      const z = r.h != null ? P.hodiny[`${r.d} ${pad(r.h)}`] : P.dny[r.d];
-      if (z) for (const [v, x] of Object.entries(z)) { cp(); out[v] = Array.isArray(x) ? x.slice() : x; if (v !== 'dir') out.opr = [...(out.opr || []), v]; }
-    } else if (r.h != null) {
-      const h0 = `${r.d} ${pad(r.h)}:00`, h1 = `${r.d} ${pad(r.h)}:59`;
-      for (const k of vy) {
-        if (!(k.od <= h1 && k.do >= h0)) continue;
-        // celý úsek se vyřadí jen z hodin, které pokrývá aspoň z poloviny (s „nad“ stačí jakýkoli překryv)
-        if (k.nad == null) { const a = Math.max(tms(k.od), tms(h0)), b = Math.min(tms(k.do) + 59999, tms(h1) + 59999); if (b - a < 30 * 60e3) continue; }
-        for (const f of VYR_NORM[k.velicina] || []) {
-          const v = out[f]; if (v == null) continue;
-          if (k.nad != null && f === 'dir') continue;
-          const pryc = x => x != null && (k.nad == null || x > k.nad);
-          if (Array.isArray(v)) { if (v.some(pryc)) { cp(); out[f] = v.map(x => pryc(x) ? null : x); } }
-          else if (pryc(v)) { cp(); out[f] = null; }
-        }
-      }
-    }
-    for (const k of sr) {
-      if (k.den !== r.d) continue;
-      const hk = Number((k.od || '00:00').slice(0, 2));
-      if (r.h == null) { cp(); if (out.rc != null) out.rc = Math.max(0, r2(out.rc - k.mm)); if (out.rain != null) out.rain = Math.max(0, r2(out.rain - k.mm)); }
-      else if (r.h >= hk) { cp(); if (out.rc != null) out.rc = Math.max(0, r2(out.rc - k.mm)); if (r.h === hk && out.rain != null) out.rain = Math.max(0, r2(out.rain - k.mm)); }
-    }
-    return out;
-  });
-}
-function posunRecs(recs) {
-  if (!Array.isArray(recs) || !(posunList().length || srazkyOpr().length)) return recs;
-  return recs.map(r => {
-    if (!r) return r;
-    let out = r;
-    const oz = v => { if (out === r) out = { ...r }; out.opr = [...(out.opr || []), v]; };
-    const o = r.press ? (r.h != null ? posunUsek(r.d, r.h * 60, r.h * 60 + 60, 5) : posunUsek(r.d, 0, 1440, 15)) : null;
-    if (o != null) {
-      oz('press');
-      // přeskakující nastavení jen v části hodiny (dne): extrém na straně chybných záznamů pochází z nich, opraví se celým posunem, druhý extrém zůstává
-      const [mx, mn, av] = r.press;
-      if (o.useky && o.cast && mx != null && mn != null && mx - mn >= 0.6 * Math.abs(o.ext)) {
-        out.press = o.ext > 0 ? [mx, Math.min(mx, posunVal(mn, o.ext)), posunVal(av, +o)] : [Math.max(mn, posunVal(mx, o.ext)), mn, posunVal(av, +o)];
-      } else out.press = r.press.map(v => posunVal(v, +o));
-    }
-    for (const k of srazkyOpr()) if (k.den === r.d && (r.h == null || r.h === Number((k.od || '00:00').slice(0, 2)))) { oz('rain'); break; }
-    return out;
-  });
-}
 function posunDen(d, res) {
   if (!res || !res.fine) return res;
   const L = posunList().filter(p => d >= p.d0 && d <= p.d1), sr = srazkyOpr().filter(k => k.den === d);
@@ -425,19 +333,8 @@ function opravDny(o) {
   for (const k of o.vyradit || []) for (let d = parseYmd(k.od.slice(0, 10)), e = parseYmd(k.do.slice(0, 10)); d <= e; d = addDays(d, 1)) dny.add(ymd(d));
   return dny;
 }
-async function nactiOpravene() {
-  if (!opravene) { try { opravene = await idb.get('opravene'); } catch { } }
-  if (!gh.ready()) return;
-  try {
-    const o = await gh.getFile('opravene.json'); if (!o || !o.pokryte_dny) return;
-    if (opravene && o.otisk === opravene.otisk) return;
-    opravene = o; await idb.set('opravene', o);
-  } catch (err) { note('Přepočtené souhrny: ' + err.message); }
-}
 async function nactiOpravy() {
-  // s databází se přepočtené souhrny (opravene.json) nepoužívají; bez ní jen jako dřív
-  const pp = gh.ready() && (await dbIdx()) ? Promise.resolve() : nactiOpravene();
-  try { await nactiOpravyJen(); } finally { await pp; }
+  await nactiOpravyJen();
 }
 async function nactiOpravyJen() {
   if (!gh.ready()) return;
@@ -481,92 +378,13 @@ async function wuGet(path, params = {}) {
   return /\/all/.test(path) ? opravSrazky(list, path) : list;
 }
 
-// převod záznamu z WU do vlastního tvaru
-function norm(o, daily) {
-  const m = o.metric || {};
-  const loc = String(o.obsTimeLocal || o.date || '');
-  const hl = (a, b, c) => [num(m[a]), num(m[b]), num(m[c])];
-  const pmax = num(m.pressureMax), pmin = num(m.pressureMin);
-  const r = {
-    d: loc.slice(0, 10),
-    temp: hl('tempHigh', 'tempLow', 'tempAvg'),
-    dew: hl('dewptHigh', 'dewptLow', 'dewptAvg'),
-    hum: [num(o.humidityHigh), num(o.humidityLow), num(o.humidityAvg)],
-    press: [pmax, pmin, pmax != null && pmin != null ? r2((pmax + pmin) / 2) : (pmax ?? pmin)],
-    wind: hl('windspeedHigh', 'windspeedLow', 'windspeedAvg'),
-    gust: hl('windgustHigh', 'windgustLow', 'windgustAvg'),
-    rc: num(m.precipTotal),
-    solar: [num(o.solarRadiationHigh), null, null],
-    uv: [num(o.uvHigh), null, null],
-    dir: num(o.winddirAvg)
-  };
-  if (!daily) r.h = Number(loc.slice(11, 13));
-  return r;
-}
 function dedupe(recs, keyf) {
   const m = new Map();
   for (const r of recs) if (/^\d{4}-\d\d-\d\d$/.test(r.d) && (r.h === undefined || (r.h >= 0 && r.h < 24))) m.set(keyf(r), r);
   return [...m.values()].sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.h || 0) - (b.h || 0));
 }
-// precipTotal je u WU denní úhrn od půlnoci; hodinové srážky = rozdíl proti předchozí hodině
-function finHourly(recs) {
-  const out = dedupe(recs, r => r.d + '|' + r.h);
-  let day = null, prev = null;
-  for (const r of out) {
-    if (r.d !== day) { day = r.d; prev = null; }
-    const c = r.rc;
-    r.rain = c == null ? null : r2(prev == null ? c : (c >= prev ? c - prev : c));
-    if (c != null) prev = c;
-  }
-  return out;
-}
-function finDaily(recs) {
-  const out = dedupe(recs, r => r.d);
-  for (const r of out) r.rain = r.rc;
-  return out;
-}
 
-// Způsob dotazu na historii: WU u některých klíčů odmítá rozsah dat (chyba 400), proto se zkouší postupně
-// rozsah bez „date“, rozsah s „date“, týdenní úseky a nakonec jednotlivé dny. Funkční způsob se zapamatuje.
-const HMODES = ['range', 'range+date', 'week', 'day'];
-const HMODE_NAMES = { range: 'celý měsíc jedním dotazem', 'range+date': 'celý měsíc jedním dotazem (varianta 2)', week: 'po týdnech', day: 'po jednotlivých dnech' };
-async function histWith(mode, kind, first, end) {
-  const p = 'history/' + kind;
-  if (mode === 'range') return wuGet(p, { startDate: compact(first), endDate: compact(end) });
-  if (mode === 'range+date') return wuGet(p, { date: compact(first), startDate: compact(first), endDate: compact(end) });
-  const out = [];
-  for (let d = first; d <= end;) {
-    const e = mode === 'week' ? (addDays(d, 6) < end ? addDays(d, 6) : end) : d;
-    const r = mode === 'week' ? await wuGet(p, { startDate: compact(d), endDate: compact(e) }) : await wuGet(p, { date: compact(d) });
-    out.push(...r); d = addDays(e, 1);
-  }
-  return out;
-}
-async function wuHistory(kind, first, end) {
-  const key = 'meteo.hmode.' + kind;
-  let i = Math.max(0, HMODES.indexOf(LS.get(key, 'range'))), lastErr = null;
-  for (; i < HMODES.length; i++) {
-    try { const r = await histWith(HMODES[i], kind, first, end); LS.set(key, HMODES[i]); return r; }
-    catch (e) { lastErr = e; if (e.status !== 400) throw e; }
-  }
-  throw lastErr;
-}
 
-async function fetchMonthWU(kind, ymStr) {
-  const [y, m] = ymStr.split('-').map(Number);
-  const first = new Date(y, m - 1, 1), last = new Date(y, m, 0), t = today();
-  const end = last > t ? t : last;
-  let recs = [], err1 = null;
-  try { recs = (await wuHistory(kind, first, end)).map(o => norm(o, kind === 'daily')); }
-  catch (err) { err1 = err; if (/klíč|limit|dotaz/.test(err.message)) throw err; }
-  if (dayDiff(end, t) <= 7) {
-    try {
-      const x = await wuGet(kind === 'hourly' ? 'observations/hourly/7day' : 'dailysummary/7day');
-      recs = recs.concat(x.map(o => norm(o, kind === 'daily')).filter(r => r.d.startsWith(ymStr)));
-    } catch (err) { if (err1 || !recs.length) throw err1 || err; }
-  } else if (err1) throw err1;
-  return kind === 'hourly' ? finHourly(recs) : finDaily(recs);
-}
 
 // ---------- GitHub ----------
 const b64enc = s => { const b = new TextEncoder().encode(s); let bin = ''; for (let i = 0; i < b.length; i += 0x8000) bin += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(bin); };
@@ -616,21 +434,6 @@ const gh = {
     return r.full_name;
   }
 };
-const ghPath = (kind, m) => `data/${kind}/${m}.json`;
-let upChain = Promise.resolve();
-function queueUpload(key, e) {
-  if (!gh.ready()) return;
-  const path = ghPath(e.kind, e.month);
-  const last = LS.get('meteo.up', {});
-  if (!e.final && last[path] && Date.now() - last[path] < 30 * 60e3) return;
-  upChain = upChain.then(async () => {
-    try {
-      await gh.putFile(path, e, `${e.final ? 'Data' : 'Průběžná data'} ${e.kind === 'hourly' ? 'hodinová' : 'denní'} ${e.month}`);
-      const l = LS.get('meteo.up', {}); l[path] = Date.now(); LS.set('meteo.up', l);
-      if (e.final) { const c = await idb.get(key); if (c) { c.ghDone = true; await idb.set(key, c); } }
-    } catch (err) { note('GitHub: ' + err.message); }
-  });
-}
 
 // ---------- databáze (db/ v úložišti dat, vytváří ji noční skript scripts/databaze.py) ----------
 // Hodinová a denní data za celou dobu stanice spočtená z pětiminutových dat i s opravami a doplněními.
@@ -686,47 +489,21 @@ function monthState(ymStr) {
   if (first > today()) return 'future';
   return Date.now() > next.getTime() + 6 * 3600e3 ? 'past' : 'current';
 }
+async function loadDnes(kind, ymStr) {
+  const d = ymd(today()); if (ymStr !== d.slice(0, 7)) return [];
+  const x = await dayDetail(d).catch(() => null); if (!x || !x.sum) return [];
+  return kind === 'hourly' ? x.sum.hours.map(h => ({ d, ...h })) : [{ d, ...x.sum.day }];
+}
 function getMonth(kind, ymStr) {
   const k = kind + '/' + ymStr;
   if (inflight.has(k)) return inflight.get(k);
-  // bez databáze se data berou z Weather Underground bez doplnění: trvalé upozornění nad grafem, dokud se databáze nenačte
-  const p = dbIdx().then(I => { $('dbwarn').hidden = !!I || !gh.ready(); return I; }).then(I => I ? loadMonthDb(kind, ymStr, I) : loadMonth(kind, ymStr).then(opravRecs).then(posunRecs)).finally(() => inflight.delete(k));
+  // bez databáze jen dnešní den z podrobných měření (Weather Underground a Ecowitt)
+  const p = dbIdx().then(I => I ? loadMonthDb(kind, ymStr, I) : loadDnes(kind, ymStr)).finally(() => inflight.delete(k));
   inflight.set(k, p); return p;
-}
-async function loadMonth(kind, ymStr) {
-  const state = monthState(ymStr); if (state === 'future') return [];
-  const key = kind + '/' + ymStr;
-  let e = await idb.get(key);
-  // starší kopie (bez „raw“) mají opravy už v sobě; u měsíce s odečtenými srážkami by se odečetly podruhé, proto se stáhne znovu
-  const stara = x => x && !x.raw && srazkyOpr().some(k => k.den.startsWith(ymStr));
-  const fresh = x => x && !stara(x) && (x.final || Date.now() - x.fetchedAt < STALE);
-  const vrat = x => { const r = x.records.slice(); r.raw = !!x.raw; return r; };
-  if (fresh(e)) { if (e.final && !e.ghDone) queueUpload(key, e); return vrat(e); }
-  if (!e && gh.ready()) {
-    try {
-      const g = await gh.getFile(ghPath(kind, ymStr));
-      // opravy se přidávají až při zobrazení, kopie z GitHubu se proto použije i po změně oprav
-      if (g && Array.isArray(g.records) && !stara(g)) {
-        g.ghDone = !!g.final; await idb.set(key, g); e = g;
-        if (fresh(g)) return vrat(g);
-      }
-    } catch (err) { note('GitHub: ' + err.message); }
-  }
-  setBusy(1);
-  try {
-    const recs = await fetchMonthWU(kind, ymStr);
-    const ne = { v: 1, raw: true, kind, month: ymStr, final: state === 'past', fetchedAt: Date.now(), records: recs };
-    await idb.set(key, ne); queueUpload(key, ne);
-    return vrat(ne);
-  } catch (err) {
-    if (e) { note(err.message); return vrat(e); }
-    throw err;
-  } finally { setBusy(-1); }
 }
 // Přesné hodinové srážky z podrobných měření (history/all, jen po dnech). Hodinová data WU totiž udávají
 // úhrn od půlnoci k okamžiku, který neleží přesně na konci hodiny, takže se déšť posouvá mezi hodinami.
 const r5inflight = new Map();
-const rain5 = async d => { const x = await dayDetail(d); return x ? x.hours : null; };
 // podrobná měření dne: hodinové srážky a přesné časy maxim a minim
 function dayDetail(d) {
   if (r5inflight.has(d)) return r5inflight.get(d);
@@ -924,16 +701,6 @@ async function rain5load(d) {
     return res;
   } catch (err) { note('Podrobná měření: ' + err.message); return e || null; }
   finally { setBusy(-1); }
-}
-async function applyRain5(hourly) {
-  const td = ymd(today()), days = [...new Set(hourly.map(r => r.d))].filter(d => d <= td);
-  const res = await Promise.all(days.map(d => rain5(d)));
-  const m = new Map(days.map((d, i) => [d, res[i]]));
-  let used = 0;
-  for (const r of hourly) { const hs = m.get(r.d); if (hs && hs[r.h] != null) { r.rain = hs[r.h]; used++; } }
-  const okDays = res.filter(Boolean).length;
-  rainSrc = okDays ? `Srážky po hodinách spočteny z podrobných měření (${okDays} ${okDays === 1 ? 'den' : okDays < 5 ? 'dny' : 'dní'}, ${used} hodin).` : 'Podrobná měření nejsou k dispozici, srážky po hodinách jsou z hodinových dat WU.';
-  return hourly;
 }
 
 async function getRange(kind, s, e) {
@@ -1823,7 +1590,7 @@ function renderControls() {
   const t = today();
   const navHtml = (which, anchor) => {
     const p = periodOf(st.scale, anchor), lb = periodLabel(p);
-    if (st.scale === 'max') return `<div class="nav"><span></span><div class="mid"><span class="t">${esc(lb.t)}</span><span class="s">${esc(lb.s)}</span></div><span></span></div>`;
+    if (st.scale === 'max' || bezDb) return `<div class="nav"><span></span><div class="mid"><span class="t">${esc(lb.t)}</span><span class="s">${esc(lb.s)}</span></div><span></span></div>`;
     const nextDis = periodOf(st.scale, shift(st.scale, anchor, 1)).s > (which === 'a' ? maxDay() : t);
     const boxed = st.cmp ? ` boxed${which === 'b' ? ' b' : ''}` : '';
     const leg = st.cmp ? `<span class="leg${which === 'b' ? ' b' : ''}"></span>` : '';
@@ -1834,6 +1601,7 @@ function renderControls() {
 </div>`;
   };
   $('navs').innerHTML = navHtml('a', st.anchor) + (st.cmp ? '<div style="height:8px"></div>' + navHtml('b', st.cmp) : '');
+  $('scales').hidden = bezDb; $('btnCmp').hidden = bezDb;
   $('btnCmp').textContent = st.cmp ? 'Zrušit srovnání' : 'Srovnat s…';
   $('btnCmp').classList.toggle('dark', !!st.cmp);
   $('sumTitle').textContent = st.cmp ? 'Srovnání' : { day: 'Souhrn za den', week: 'Souhrn za týden', month: 'Souhrn za měsíc', year: 'Souhrn za rok' }[st.scale];
@@ -1841,17 +1609,18 @@ function renderControls() {
 
 async function refresh() {
   const my = ++seq;
+  bezDb = !(await dbIdx());
+  $('dbwarn').hidden = !bezDb;
+  if (bezDb) { st.scale = 'day'; st.anchor = today(); st.cmp = null; st.sel = null; }
   renderControls();
   const pA = periodOf(st.scale, st.anchor), pB = st.cmp ? periodOf(st.scale, st.cmp) : null;
   const needH = st.scale === 'day' || st.scale === 'week';
   const load = async p => {
     const wantDet = st.scale === 'day' && p.s <= today();
-    // s databází jsou srážky po hodinách, tlak z Ecowittu i opravy už v datech
-    const db = !!(await dbIdx());
-    if (db) rainSrc = '';
-    const [h, d, det] = await Promise.all([needH ? getRange('hourly', p.s, p.e).then(x => !db && st.v === 'rain' ? applyRain5(x) : x) : [], getRange('daily', p.s, p.e),
+    // srážky po hodinách, tlak z Ecowittu i opravy jsou už v datech databáze
+    rainSrc = '';
+    const [h, d, det] = await Promise.all([needH ? getRange('hourly', p.s, p.e) : [], getRange('daily', p.s, p.e),
       wantDet ? dayDetail(ymd(p.s)).catch(() => null) : null]);
-    if (!db) await ecoPatch(h, d);
     // čárový graf týdne: podrobná měření všech dní týdne (budoucí dny null)
     const wk = st.scale === 'week' && chartType() === 'line' && p.s <= today()
       ? await Promise.all(Array.from({ length: 7 }, (_, i) => addDays(p.s, i)).map(x => x > today() ? null : dayDetail(ymd(x)).then(r => r && r.fine && r.fine.t.length ? r.fine : null).catch(() => null)))
@@ -2168,7 +1937,7 @@ function renderSummary() {
   const { A, B } = model;
   const fcCard = $('fcCard'), dd = dayDiff(today(), st.anchor);
   const fcHtml = fcApplicable() && chartType() === 'line' && current ? fcTableHtml(model.fc || {}, current.a.Bk, st.v, 'Předpověď na celý den') : '';
-  $('btnCmp').hidden = (st.scale === 'day' && dd > 0 && !B) || st.scale === 'max';
+  $('btnCmp').hidden = (st.scale === 'day' && dd > 0 && !B) || st.scale === 'max' || bezDb;
   if (!B && st.scale === 'day' && dd > 0) {
     fcCard.hidden = true;
     $('sumTitle').textContent = 'Předpověď na celý den';
@@ -2634,8 +2403,7 @@ function bindUI() {
     $('fEcoApp').value = cfg.ecoApp || ''; $('fEcoKey').value = cfg.ecoKey || ''; $('fEcoMac').value = cfg.ecoMac || ''; $('fEcoAlt').value = cfg.ecoAlt ?? 500;
     $('fStation').value = cfg.station; $('fWuKey').value = cfg.wuKey; $('fRepo').value = cfg.ghRepo || 'meteo-data'; $('fGhToken').value = cfg.ghToken;
     const q = LS.get('meteo.quota', { d: '', n: 0 });
-    const hm = k => HMODE_NAMES[LS.get('meteo.hmode.' + k, '')] || 'zatím nezjištěno';
-    $('quota').textContent = `Dotazů na Weather Underground dnes: ${q.d === ymd(today()) ? q.n : 0} (bezpečný limit 1400).\nStahování historie – hodinová data: ${hm('hourly')}, denní souhrny: ${hm('daily')}.\nVerze aplikace: ${APP_VERSION}`;
+    $('quota').textContent = `Dotazů na Weather Underground dnes: ${q.d === ymd(today()) ? q.n : 0} (bezpečný limit 1400).\nVerze aplikace: ${APP_VERSION}`;
     const stt = fcStat(), lbl = { ok: '', nodata: ' · pro vaši polohu nemá data', err: ' · poslední načtení selhalo' };
     $('fcModels').innerHTML = MODELS.map(m => `<label class="chk"><input type="checkbox" data-m="${m.k}"${fcModels.includes(m.k) ? ' checked' : ''}><span class="sw" style="background:${m.c}"></span><span>${esc(m.full)}<small>${lbl[stt[m.k]] || ''}</small></span></label>`).join('');
     $('setMsg').textContent = ''; $('setMsg').className = 'msg'; openSheet('settings');
