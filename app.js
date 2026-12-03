@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 134;
+const APP_VERSION = 135;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -1004,6 +1004,49 @@ function bucketVals(B, v, mode) {
     return { val, hi: a.hi, lo: a.lo, avg: a.avg };
   });
 }
+// položky souhrnu zobrazené veličiny; u dne maximum a minimum z podrobných měření (s přesným časem)
+function souhrnPolozky(X) {
+  const items = summary(st.v, st.scale, X.h, X.d, X.p);
+  const ex = X.ext && X.ext[st.v];
+  if (ex && st.scale === 'day') for (const it of items) {
+    // podrobná měření se použijí, jen když nejsou zjevně neúplná (extrém musí být aspoň takový jako z hodinových dat)
+    if (it.id === 'max' && ex.hi != null && (it.val == null || ex.hi >= it.val - 0.3)) { it.val = ex.hi; it.atText = 'v ' + ex.hiT; it.mi = hm2min(ex.hiT); }
+    if (it.id === 'min' && ex.lo != null && (it.val == null || ex.lo <= it.val + 0.3)) { it.val = ex.lo; it.atText = 'v ' + ex.loT; it.mi = hm2min(ex.loT); }
+  }
+  return items;
+}
+const hm2min = t => { const m = /(\d+):(\d+)/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
+// skutečné maximum a minimum ze souhrnu jako popisky čárového grafu: [{ v, typ: 'hi'|'lo', x }] (x = minuty u dne a týdne, jinak index sloupce)
+function extremyGrafu(o, a) {
+  if (!model || model.B || chartType() !== 'line' || st.v === 'rain' || st.scale === 'max') return null;
+  const out = [];
+  for (const it of souhrnPolozky(model.A)) {
+    if ((it.id !== 'max' && it.id !== 'min') || it.val == null) continue;
+    const r = it.at; let x = null;
+    if (o.fine) {
+      const den = o.days ? (r ? dayDiff(o.start, parseYmd(r.d)) : null) : 0;
+      const mi = it.mi != null ? it.mi : r && r.h != null ? r.h * 60 + 30 : null;
+      if (den != null && mi != null) x = den * 1440 + mi;
+    } else if (r && a && a.Bk) {
+      x = a.Bk.findIndex(b => b.recs.includes(r));
+      if (x < 0) x = a.Bk.findIndex(b => b.recs.some(q => q.d === r.d && (r.h == null || q.h === r.h)));
+      if (x < 0) x = null;
+    }
+    if (x != null) out.push({ v: it.val, typ: it.id === 'max' ? 'hi' : 'lo', x });
+  }
+  return out.length ? out : null;
+}
+// popisky extrémů: malé číslo nad maximem a pod minimem, bez značky
+function extPopisky(ext, X, Y, W, L, R, T, plotH, dec) {
+  if (!ext) return '';
+  let s = '';
+  for (const e of ext) {
+    const px = X(e.x), py = e.typ === 'hi' ? Math.max(T + 8, Y(e.v) - 4) : Math.min(T + plotH - 2, Y(e.v) + 11);
+    const an = px < L + 14 ? 'start' : px > W - R - 14 ? 'end' : 'middle';
+    s += `<text x="${Math.round(px * 10) / 10}" y="${Math.round(py * 10) / 10}" text-anchor="${an}" font-size="9" fill="#374151" stroke="#fff" stroke-width="3" paint-order="stroke" stroke-linejoin="round">${fmt(e.v, dec)}</text>`;
+  }
+  return s;
+}
 function fmtAt(r, scale) {
   if (!r) return '';
   const d = parseYmd(r.d), ds = `${DOW[d.getDay()]} ${d.getDate()}. ${d.getMonth() + 1}.`;
@@ -1290,6 +1333,7 @@ function drawChart(el, o) {
     if (o.type === 'line' && o.fc) for (const f of o.fc) { const v = f.vals[o.sel]; if (v != null) s += `<circle cx="${f1(xc(o.sel))}" cy="${f1(y(v))}" r="3" fill="#fff" stroke="${f.color}" stroke-width="1.5"/>`; }
     if (o.type === 'line') o.series.forEach((se, k) => { const v = se.vals[o.sel]; if (v != null) s += `<circle cx="${f1(xc(o.sel))}" cy="${f1(y(v))}" r="4" fill="#fff" stroke="${k ? '#C2410C' : '#10A9C4'}" stroke-width="2"/>`; });
   }
+  s += extPopisky(o.ext, xc, y, W, L, R, T, plotH, o.dec);
   s += '</svg>';
   el.innerHTML = s;
   return { L, slot, n };
@@ -1532,6 +1576,7 @@ function drawFine(el, o) {
     if (pa) s += `<circle cx="${f1(x(pa[0]))}" cy="${f1(y(pa[1]))}" r="4" fill="#fff" stroke="#10A9C4" stroke-width="2"/>`;
     for (const f of o.fc || []) { const q = nearestPt(f.pts, o.sel, 30); if (q) s += `<circle cx="${f1(x(q[0]))}" cy="${f1(y(q[1]))}" r="3" fill="#fff" stroke="${f.color}" stroke-width="1.5"/>`; }
   }
+  s += extPopisky(o.ext, x, y, W, L, R, T, plotH, o.dec);
   s += '</svg>';
   el.innerHTML = s;
   return { L, slot, n: NH, fine: true, maxMi: DNY * 1440 - 1 };
@@ -1691,6 +1736,11 @@ function liveHour(a) {
   a.vals[h] = v;
 }
 function chartOpts(a, b) {
+  const o = chartOpts0(a, b);
+  if (o && o.type !== 'bar') o.ext = extremyGrafu(o, a);
+  return o;
+}
+function chartOpts0(a, b) {
   const type = chartType(), V = VARS[st.v];
   const n = Math.max(a.Bk.length, b ? b.Bk.length : 0);
   const padTo = arr => { const r = arr.slice(); while (r.length < n) r.push(null); return r; };
@@ -1946,13 +1996,7 @@ function renderSummary() {
   }
   fcCard.hidden = !fcHtml || !!B; fcCard.innerHTML = fcHtml;
   if (!B) {
-    const items = summary(st.v, st.scale, A.h, A.d, A.p);
-    const ex = A.ext && A.ext[st.v];
-    if (ex && st.scale === 'day') for (const it of items) {
-      // podrobná měření se použijí, jen když nejsou zjevně neúplná (extrém musí být aspoň takový jako z hodinových dat)
-      if (it.id === 'max' && ex.hi != null && (it.val == null || ex.hi >= it.val - 0.3)) { it.val = ex.hi; it.atText = 'v ' + ex.hiT; }
-      if (it.id === 'min' && ex.lo != null && (it.val == null || ex.lo <= it.val + 0.3)) { it.val = ex.lo; it.atText = 'v ' + ex.loT; }
-    }
+    const items = souhrnPolozky(A);
     if (!A.d.length && !A.h.length) { el.innerHTML = '<p class="note">Pro toto období nejsou žádná data.</p>'; return; }
     const pk = items.find(x => x.id === 'pok'), zaz = pk ? zazHtml(fmt(pk.val, pk.dec) + ' %') : '';
     items.splice(items.indexOf(pk), pk ? 1 : 0);
