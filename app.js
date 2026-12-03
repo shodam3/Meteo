@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 138;
+const APP_VERSION = 139;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -1150,6 +1150,12 @@ function summary(v, scale, hourly, daily, p, cut = Infinity) {
     if (v === 'temp' && scale !== 'day' && scale !== 'max') {
       const fr = daily.filter(r => r.temp && r.temp[1] != null && r.temp[1] < 0).length;
       items.push({ id: 'frost', l: 'Dny s mrazem', val: daily.length ? fr : null, dec: 0, u: '', n: daily.length ? 'z ' + daily.length : '' });
+    }
+    // ledový den: maximum pod 0 °C, tropický den: maximum aspoň 30 °C
+    if (v === 'temp' && scale !== 'day') {
+      const sMax = daily.filter(r => r.temp && r.temp[0] != null), n = sMax.length ? 'z ' + sMax.length : '';
+      items.push({ id: 'ice', l: 'Ledové dny', val: sMax.length ? sMax.filter(r => r.temp[0] < 0).length : null, dec: 0, u: '', n },
+        { id: 'trop', l: 'Tropické dny', val: sMax.length ? sMax.filter(r => r.temp[0] >= 30).length : null, dec: 0, u: '', n });
     }
   }
   for (const i of items) { if (i.u === undefined) i.u = V.u; if (i.dec === undefined) i.dec = V.dec; }
