@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 135;
+const APP_VERSION = 136;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -50,7 +50,9 @@ const VARS = {
   rain: { n: 'Srážky', u: 'mm', dec: 1, kind: 'sum', chart: 'bar', zero: true },
   // záření a UV: po hodinách maximum / minimum / průměr, v týdenním, měsíčním a ročním grafu jen maximum / průměr
   solar: { n: 'Záření', u: 'W/m²', dec: 0, kind: 'hla', chart: 'bar', zero: true, barOnly: true, get noMin() { return st.scale !== 'day'; } },
-  uv: { n: 'UV', u: '', dec: 1, kind: 'hla', chart: 'bar', zero: true, barOnly: true, get noMin() { return st.scale !== 'day'; } }
+  uv: { n: 'UV', u: '', dec: 1, kind: 'hla', chart: 'bar', zero: true, barOnly: true, get noMin() { return st.scale !== 'day'; } },
+  // sluneční svit (hodiny) odhadnutý z čidla záření, od výměny stanice 25. 12. 2020
+  sun: { n: 'Svit', u: 'h', dec: 1, kind: 'sum', chart: 'bar', zero: true, barOnly: true }
 };
 
 // ---------- nastavení a stav ----------
@@ -572,12 +574,29 @@ function souhrnSkupiny(rows, o, d) {
   z.n = rows.length;
   return z;
 }
+// sluneční svit: výška Slunce (stupně) v místě stanice; nastavení stejné jako v databázi (scripts/databaze.py)
+const SVIT_K = 0.5, SVIT_VYSKA = 3, POLOHA = [49.69894, 13.576763];
+function vyskaSlunce(ep) {
+  const d = ep / 86400 + 2440587.5 - 2451545.0, rad = Math.PI / 180;
+  const g = ((357.529 + 0.98560028 * d) % 360) * rad, q = (280.459 + 0.98564736 * d) % 360;
+  const lam = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad, e = (23.439 - 0.00000036 * d) * rad;
+  const dec = Math.asin(Math.sin(e) * Math.sin(lam)), ra = Math.atan2(Math.cos(e) * Math.sin(lam), Math.cos(lam));
+  const ha = (((18.697374558 + 24.06570982441908 * d) % 24) * 15 + POLOHA[1]) * rad - ra, la = POLOHA[0] * rad;
+  return Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(ha)) / rad;
+}
+// 5 minut svitu, když Slunce je výš než 3° a záření dosahuje aspoň poloviny záření za jasné oblohy, jinak 0; null bez měření
+function svitMin(ep, g) {
+  if (g == null || ep == null) return null;
+  if (ep > 1e11) ep /= 1000;
+  const h = vyskaSlunce(ep), sh = Math.sin(h * Math.PI / 180), jasno = h > 0 ? 1098 * sh * Math.exp(-0.057 / sh) : 0;
+  return h > SVIT_VYSKA && g > SVIT_K * jasno ? 5 : 0;
+}
 function souhrnZObs(d, obs) {
   const rows = [];
   for (const o of obs) {
     const t = String(o.obsTimeLocal || ''); if (!t.startsWith(d)) continue;
     const mi = Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)); if (!(mi >= 0 && mi < 1440)) continue;
-    const m = o.metric || {}; rows.push({ mi, g: f => num(m[f] ?? o[f]) });
+    const m = o.metric || {}; rows.push({ mi, g: f => num(m[f] ?? o[f]), sv: svitMin(num(o.epoch) || (o.obsTimeUtc ? Date.parse(o.obsTimeUtc) / 1000 : Date.parse(t.slice(0, 19).replace(' ', 'T')) / 1000), num(o.solarRadiationHigh ?? m.solarRadiationHigh)) });
   }
   if (!rows.length) return null;
   rows.sort((a, b) => a.mi - b.mi);
@@ -603,12 +622,15 @@ function souhrnZObs(d, obs) {
     if (!ro.length || !oc[h]) continue;
     const z = { h, ...souhrnSkupiny(ro, oc[h]) }, nr = ro.filter(r => r.g('precipTotal') != null).length;
     z.rain = nr ? r2(ih.reduce((a, x) => a + x[1], 0)) : null; z.rc = rc; neupl(z, 'rain', nr, oc[h]);
+    const svh = ro.filter(r => r.sv != null); z.sun = svh.length ? r2(svh.reduce((a, r) => a + r.sv, 0) / 60) : null; if (svh.length) neupl(z, 'sun', svh.length, oc[h]);
     if (oprR.has(h)) z.opr = ['rain'];
     hours.push(z);
   }
   const O = oc.reduce((a, b) => a + b, 0), day = souhrnSkupiny(rows, O, d);
   day.rain = nR.length ? r2(inc.reduce((a, x) => a + x[1], 0)) : null; day.rc = day.rain; neupl(day, 'rain', nR.length, O, nR.map(r => r.mi), konecDne(d));
   if (oprR.size) day.opr = ['rain'];
+  const svd = rows.filter(r => r.sv != null);
+  day.sun = svd.length ? r2(svd.reduce((a, r) => a + r.sv, 0) / 60) : null; if (svd.length) neupl(day, 'sun', svd.length, O, svd.map(r => r.mi), konecDne(d));
   return { hours, day };
 }
 // tlak do souhrnů až po Ecowittu a posunech (z jemné řady dne)
@@ -637,8 +659,8 @@ async function rain5load(d) {
   // dnešní podrobná data se stahují při každém obnovení (každých 5 minut)
   // den z úložiště platí trvale; den z WU (dřív stažený nebo v úložišti ještě nebyl) se po čase zkusí vzít z úložiště
   const petOt = dbIndex && dbIndex.pet ? dbIndex.pet[d] : null;
-  if (e && e.sv === 6 && (petOt ? e.src === 'pet' && e.otisk === petOt : e.src === 'fine') ) return e;
-  if (e && e.sv === 6 && !petOt && ( (e.final && !gh.ready()) || Date.now() - e.fetchedAt < (isToday ? 4 * 60e3 : e.final ? 6 * 3600e3 : STALE))) return e;
+  if (e && e.sv === 7 && (petOt ? e.src === 'pet' && e.otisk === petOt : e.src === 'fine') ) return e;
+  if (e && e.sv === 7 && !petOt && ( (e.final && !gh.ready()) || Date.now() - e.fetchedAt < (isToday ? 4 * 60e3 : e.final ? 6 * 3600e3 : STALE))) return e;
   setBusy(1);
   try {
     // u dneška bývá historie neúplná, proto se doplní měřeními za posledních 24 hodin
@@ -695,7 +717,7 @@ async function rain5load(d) {
     const op = Object.fromEntries(DOPL.filter(k => dopl[k].some(Boolean)).map(k => [k, dopl[k]]));
     if (Object.keys(op).length) fine.opr = op;
     const final = Date.now() > addDays(parseYmd(d), 1).getTime() + 3600e3;
-    const res = { sv: 6, final, src, otisk: src === 'pet' ? petOt : undefined, fetchedAt: Date.now(), hours, ext, fine, sum: souhrnZObs(d, obs) };
+    const res = { sv: 7, final, src, otisk: src === 'pet' ? petOt : undefined, fetchedAt: Date.now(), hours, ext, fine, sum: souhrnZObs(d, obs) };
     await idb.set(key, res);
     return res;
   } catch (err) { note('Podrobná měření: ' + err.message); return e || null; }
@@ -733,7 +755,7 @@ const MODELS = [
   { k: 'dmi', n: 'DMI', full: 'Harmonie Evropa – DMI, Dánsko', om: 'dmi_harmonie_arome_europe', c: '#57534E' }
 
 ];
-const VAR_ORDER = ['temp', 'rain', 'wind', 'gust', 'press', 'hum', 'dew', 'solar', 'uv'];
+const VAR_ORDER = ['temp', 'rain', 'wind', 'gust', 'press', 'hum', 'dew', 'solar', 'sun', 'uv'];
 const MODEL = Object.fromEntries(MODELS.map(m => [m.k, m]));
 let fcModels = LS.get('meteo.fcmodels', ['aladin', 'icon', 'ecmwf', 'yr']).filter(k => MODEL[k]);
 let fcOn = LS.get('meteo.fcon', null) || fcModels.slice();
@@ -1077,6 +1099,24 @@ function summary(v, scale, hourly, daily, p, cut = Infinity) {
       items.push({ id: 'tot', l: 'Úhrn', val: tot, cls: 'cold', n: daily.length ? `za ${daily.length} ${daily.length === 1 ? 'den' : daily.length < 5 ? 'dny' : 'dní'}` : '' },
         { id: 'wet', l: 'Dny se srážkami', val: daily.length ? wet : null, dec: 0, u: '', n: daily.length ? 'z ' + daily.length : '' },
         { id: 'mx', l: 'Nejvíce za den', val: a.hi, at: a.hiAt });
+    }
+  } else if (v === 'sun') {
+    const tot = agg(daily, 'sun').sum;
+    if (scale === 'max') {
+      // průměrný roční svit jen z úplných let
+      const roky = {}, ry = [...new Set(daily.filter(r => r.sun != null).map(r => r.d.slice(0, 4)))];
+      for (const y of ry) { const yr = daily.filter(r => r.d.startsWith(y)); if (!probiha({ k: 'y', y }) && pokrytiDnu(yr, 'sun', y + '-01-01', (+y + 1) + '-01-01').uplne) roky[y] = yr.reduce((t, r) => t + (r.sun || 0), 0); }
+      const R = Object.entries(roky), mx = R.reduce((m, x) => !m || x[1] > m[1] ? x : m, null), a = agg(daily, 'sun');
+      items.push({ id: 'tot', l: 'Průměrný roční svit', val: R.length ? r2(R.reduce((t, x) => t + x[1], 0) / R.length) : null, cls: 'warm', n: R.length ? `z ${R.length} úplných let` : '' },
+        { id: 'wet', l: 'Nejvíce za rok', val: mx ? r2(mx[1]) : null, n: mx ? 'rok ' + mx[0] : '' },
+        { id: 'mx', l: 'Nejvíce za den', val: a.hi, at: a.hiAt });
+    } else if (scale === 'day') {
+      items.push({ id: 'tot', l: 'Svit', val: tot, cls: 'warm' });
+    } else {
+      const a = agg(daily, 'sun'), n = daily.filter(r => r.sun != null).length;
+      items.push({ id: 'tot', l: 'Svit celkem', val: tot, cls: 'warm', n: n ? `za ${n} ${n === 1 ? 'den' : n < 5 ? 'dny' : 'dní'}` : '' },
+        { id: 'avgd', l: 'Průměr za den', val: n ? r2(tot / n) : null },
+        { id: 'mx', l: 'Nejslunečnější den', val: a.hi, at: a.hiAt });
     }
   } else {
     const a = agg(fine, v);
@@ -1738,6 +1778,8 @@ function liveHour(a) {
 function chartOpts(a, b) {
   const o = chartOpts0(a, b);
   if (o && o.type !== 'bar') o.ext = extremyGrafu(o, a);
+  // svit po hodinách: osa vždy aspoň do 1 hodiny
+  if (o && st.v === 'sun' && st.scale === 'day') o.extra = [...(o.extra || []), 1];
   return o;
 }
 function chartOpts0(a, b) {
@@ -2122,7 +2164,7 @@ function neuplHtml() {
     if (st.scale === 'max' || st.scale === 'year') {
       const B = st.scale === 'max' ? buildBuckets('max', 'bar', X.p) : Array.from({ length: 12 }, (_, m) => ({ k: 'm', m: `${X.p.s.getFullYear()}-${pad(m + 1)}` }));
       fillBuckets(B, [], X.d);
-      const L = B.filter(b => b.recs.length && !probiha(b)).map(b => [b, pokrytiSloupce(b, v)]).filter(([, P]) => !P.uplne)
+      const L = B.filter(b => b.recs.some(r => r[v] != null) && !probiha(b)).map(b => [b, pokrytiSloupce(b, v)]).filter(([, P]) => !P.uplne)
         .map(([b, P]) => `${b.k === 'y' ? b.y : MONL[+b.m.slice(5) - 1].toLowerCase()} (${pct(P)} %)`);
       if (L.length) cast.push(pre + (st.scale === 'max' ? 'neúplné roky: ' : 'neúplné měsíce: ') + L.join(', '));
     } else {
