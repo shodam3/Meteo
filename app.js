@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 136;
+const APP_VERSION = 137;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -508,7 +508,7 @@ const r5inflight = new Map();
 // podrobná měření dne: hodinové srážky a přesné časy maxim a minim
 function dayDetail(d) {
   if (r5inflight.has(d)) return r5inflight.get(d);
-  const p = rain5load(d).then(res => ecoFine(d, res)).then(res => posunDen(d, res)).then(res => tlakSouhrn(d, res)).finally(() => r5inflight.delete(d)); r5inflight.set(d, p); return p;
+  const p = nactiSvitVzor().then(() => rain5load(d)).then(res => ecoFine(d, res)).then(res => posunDen(d, res)).then(res => tlakSouhrn(d, res)).finally(() => r5inflight.delete(d)); r5inflight.set(d, p); return p;
 }
 const EXT = { temp: ['tempHigh', 'tempLow'], dew: ['dewptHigh', 'dewptLow'], hum: ['humidityHigh', 'humidityLow'], press: ['pressureMax', 'pressureMin'], wind: ['windspeedHigh', null], gust: ['windgustHigh', null], solar: ['solarRadiationHigh', null], uv: ['uvHigh', null] };
 // podrobná měření dne z úložiště dat (fine/RRRR/MM/RRRR-MM-DD.json) převedená do tvaru měření WU; null, když tam den není
@@ -574,22 +574,35 @@ function souhrnSkupiny(rows, o, d) {
   z.n = rows.length;
   return z;
 }
-// sluneční svit: výška Slunce (stupně) v místě stanice; nastavení stejné jako v databázi (scripts/databaze.py)
-const SVIT_K = 0.5, SVIT_VYSKA = 3, POLOHA = [49.69894, 13.576763];
-function vyskaSlunce(ep) {
+// sluneční svit: záření aspoň k × vzor záření za jasné oblohy pro danou polohu Slunce a Slunce výš než min_vyska
+// (vzor svit_vzor.json v úložišti dat, stejný výpočet jako scripts/databaze.py)
+const POLOHA = [49.69894, 13.576763];
+let svitVzor = null, svitVzorP = null;
+function nactiSvitVzor() {
+  if (svitVzorP) return svitVzorP;
+  svitVzorP = (async () => {
+    try { svitVzor = await idb.get('svit_vzor') || null; } catch { }
+    if (!gh.ready()) return;
+    try { const g = await gh.getFile('svit_vzor.json'); if (g && g.vzor) { svitVzor = g; await idb.set('svit_vzor', g); } } catch { }
+  })();
+  return svitVzorP;
+}
+function polohaSlunce(ep) {
   const d = ep / 86400 + 2440587.5 - 2451545.0, rad = Math.PI / 180;
   const g = ((357.529 + 0.98560028 * d) % 360) * rad, q = (280.459 + 0.98564736 * d) % 360;
   const lam = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad, e = (23.439 - 0.00000036 * d) * rad;
   const dec = Math.asin(Math.sin(e) * Math.sin(lam)), ra = Math.atan2(Math.cos(e) * Math.sin(lam), Math.cos(lam));
   const ha = (((18.697374558 + 24.06570982441908 * d) % 24) * 15 + POLOHA[1]) * rad - ra, la = POLOHA[0] * rad;
-  return Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(ha)) / rad;
+  const el = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(ha)) / rad;
+  const az = ((Math.atan2(Math.sin(ha), Math.cos(ha) * Math.sin(la) - Math.tan(dec) * Math.cos(la)) / rad + 180) % 360 + 360) % 360;
+  return [el, az];
 }
-// 5 minut svitu, když Slunce je výš než 3° a záření dosahuje aspoň poloviny záření za jasné oblohy, jinak 0; null bez měření
+// 5 minut svitu, když Slunce svítí, jinak 0; null bez měření záření nebo bez vzoru
 function svitMin(ep, g) {
-  if (g == null || ep == null) return null;
+  if (g == null || ep == null || !svitVzor || !svitVzor.vzor) return null;
   if (ep > 1e11) ep /= 1000;
-  const h = vyskaSlunce(ep), sh = Math.sin(h * Math.PI / 180), jasno = h > 0 ? 1098 * sh * Math.exp(-0.057 / sh) : 0;
-  return h > SVIT_VYSKA && g > SVIT_K * jasno ? 5 : 0;
+  const [el, az] = polohaSlunce(ep), ref = el > 0 ? svitVzor.vzor[`${Math.floor(az / 5)},${Math.floor(el / 2)}`] : null;
+  return el > svitVzor.min_vyska && ref && g > svitVzor.k * ref ? 5 : 0;
 }
 function souhrnZObs(d, obs) {
   const rows = [];
@@ -659,8 +672,8 @@ async function rain5load(d) {
   // dnešní podrobná data se stahují při každém obnovení (každých 5 minut)
   // den z úložiště platí trvale; den z WU (dřív stažený nebo v úložišti ještě nebyl) se po čase zkusí vzít z úložiště
   const petOt = dbIndex && dbIndex.pet ? dbIndex.pet[d] : null;
-  if (e && e.sv === 7 && (petOt ? e.src === 'pet' && e.otisk === petOt : e.src === 'fine') ) return e;
-  if (e && e.sv === 7 && !petOt && ( (e.final && !gh.ready()) || Date.now() - e.fetchedAt < (isToday ? 4 * 60e3 : e.final ? 6 * 3600e3 : STALE))) return e;
+  if (e && e.sv === 8 && (petOt ? e.src === 'pet' && e.otisk === petOt : e.src === 'fine') ) return e;
+  if (e && e.sv === 8 && !petOt && ( (e.final && !gh.ready()) || Date.now() - e.fetchedAt < (isToday ? 4 * 60e3 : e.final ? 6 * 3600e3 : STALE))) return e;
   setBusy(1);
   try {
     // u dneška bývá historie neúplná, proto se doplní měřeními za posledních 24 hodin
@@ -717,7 +730,7 @@ async function rain5load(d) {
     const op = Object.fromEntries(DOPL.filter(k => dopl[k].some(Boolean)).map(k => [k, dopl[k]]));
     if (Object.keys(op).length) fine.opr = op;
     const final = Date.now() > addDays(parseYmd(d), 1).getTime() + 3600e3;
-    const res = { sv: 7, final, src, otisk: src === 'pet' ? petOt : undefined, fetchedAt: Date.now(), hours, ext, fine, sum: souhrnZObs(d, obs) };
+    const res = { sv: 8, final, src, otisk: src === 'pet' ? petOt : undefined, fetchedAt: Date.now(), hours, ext, fine, sum: souhrnZObs(d, obs) };
     await idb.set(key, res);
     return res;
   } catch (err) { note('Podrobná měření: ' + err.message); return e || null; }
