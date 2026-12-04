@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 140;
+const APP_VERSION = 141;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -2422,7 +2422,6 @@ function bindUI() {
   $('now').addEventListener('click', e => {
     const b = e.target.closest('[data-tv]'); if (!b) return;
     st.v = b.dataset.tv; st.scale = 'day'; st.anchor = today(); st.cmp = null; st.sel = null; saveView(); refresh();
-    document.querySelector('.chartcard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   $('vars').addEventListener('click', e => {
     const b = e.target.closest('[data-v]'); if (!b) return;
