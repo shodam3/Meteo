@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 139;
+const APP_VERSION = 140;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -2217,13 +2217,14 @@ function renderCurrent() {
   if (!cur) { $('now').innerHTML = ''; return; }
   const m = cur.metric || {};
   const tiles = [
-    ['Teplota', fmt(num(m.temp), 1), '°C'], ['Vlhkost', fmt(num(cur.humidity), 0), '%'],
-    ['Tlak', fmt(num(m.pressure), 1), 'hPa'], ['Srážky dnes', fmt(num(m.precipTotal), 1), 'mm'],
-    ['Vítr', fmt(num(m.windSpeed), 1), 'km/h' + (num(cur.winddir) != null ? ' · ' + DIRS[Math.round(cur.winddir / 45) % 8] : '')],
-    ['Nárazy', fmt(num(m.windGust), 1), 'km/h'], ['Záření', fmt(num(cur.solarRadiation), 0), 'W/m²'], ['UV', fmt(num(cur.uv), 1), '']
+    ['Teplota', fmt(num(m.temp), 1), '°C', 'temp'], ['Vlhkost', fmt(num(cur.humidity), 0), '%', 'hum'],
+    ['Tlak', fmt(num(m.pressure), 1), 'hPa', 'press'], ['Srážky dnes', fmt(num(m.precipTotal), 1), 'mm', 'rain'],
+    ['Vítr', fmt(num(m.windSpeed), 1), 'km/h' + (num(cur.winddir) != null ? ' · ' + DIRS[Math.round(cur.winddir / 45) % 8] : ''), 'wind'],
+    ['Nárazy', fmt(num(m.windGust), 1), 'km/h', 'gust'], ['Záření', fmt(num(cur.solarRadiation), 0), 'W/m²', 'solar'], ['UV', fmt(num(cur.uv), 1), '', 'uv']
   ];
 
-  $('now').innerHTML = tiles.map(([l, v, u]) => `<div class="tile"><span class="l">${l}</span><span class="v">${v}</span><span class="u">${u || '&nbsp;'}</span></div>`).join('');
+  // dlaždice jsou tlačítka: přepnou na denní graf dané veličiny za dnešek
+  $('now').innerHTML = tiles.map(([l, v, u, k]) => `<button type="button" class="tile" data-tv="${k}" aria-label="${l}: denní graf za dnešek"><span class="l">${l}</span><span class="v">${v}</span><span class="u">${u || '&nbsp;'}</span></button>`).join('');
   const nb = cur.neighborhood ? cur.neighborhood + ' · ' : '';
   void nb;
   renderStatus();
@@ -2418,6 +2419,11 @@ const zoomed = () => !!(window.visualViewport && window.visualViewport.scale > 1
 // čárový graf týdne bez načtených podrobných měření (po přepnutí ze sloupcového grafu nebo jiné veličiny)
 const chybiTyden = () => st.scale === 'week' && chartType() === 'line' && !!model && (!model.A.wk || (!!model.B && !model.B.wk)) && model.A.p.s <= today();
 function bindUI() {
+  $('now').addEventListener('click', e => {
+    const b = e.target.closest('[data-tv]'); if (!b) return;
+    st.v = b.dataset.tv; st.scale = 'day'; st.anchor = today(); st.cmp = null; st.sel = null; saveView(); refresh();
+    document.querySelector('.chartcard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   $('vars').addEventListener('click', e => {
     const b = e.target.closest('[data-v]'); if (!b) return;
     st.v = b.dataset.v; st.sel = null; saveView();
