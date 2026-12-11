@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 141;
+const APP_VERSION = 142;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -1523,14 +1523,16 @@ function segments(pts, gap = 30) {
   if (cur.length) out.push(cur);
   return out;
 }
-// vyhlazení klouzavým průměrem přes 1 hodinu (±30 minut kolem bodu); příznak úpravy a živé měření zůstávají
-function vyhlad(pts, pul = 30) {
+// vyhlazení klouzavým průměrem přes 1 hodinu (±30 minut kolem bodu), u nárazů (max) nejvyšší hodnotou v tomto okně; příznak úpravy a živé měření zůstávají
+function vyhlad(pts, pul = 30, max = false) {
   const out = []; let a = 0, b = 0, sum = 0;
   for (let i = 0; i < pts.length; i++) {
     const t = pts[i][0];
     while (b < pts.length && pts[b][0] <= t + pul) sum += pts[b++][1];
     while (pts[a][0] < t - pul) sum -= pts[a++][1];
-    const v = Math.round(sum / (b - a) * 100) / 100;
+    let v;
+    if (max) { v = -Infinity; for (let j = a; j < b; j++) if (pts[j][1] > v) v = pts[j][1]; }
+    else v = Math.round(sum / (b - a) * 100) / 100;
     out.push(pts[i][2] ? [t, v, 1] : [t, v]);
   }
   if (pts.live) out.live = true;
@@ -1840,7 +1842,7 @@ function chartOpts0(a, b) {
       : cfg.lat == null ? 'Čekám na polohu stanice…' : 'Načítám předpověď…';
     return fo;
   }
-  // čárový graf týdne z pětiminutových měření, vyhlazený klouzavým průměrem přes 1 hodinu (srážky součtem od začátku týdne bez vyhlazení)
+  // čárový graf týdne z pětiminutových měření, vyhlazený klouzavým průměrem přes 1 hodinu, nárazy hodinovým maximem (srážky součtem od začátku týdne bez vyhlazení)
   if (st.scale === 'week' && type === 'line' && model.A.wk) {
     const wkPts = (X, live) => {
       if (!X || !X.wk) return null;
@@ -1861,7 +1863,7 @@ function chartOpts0(a, b) {
         if (cv != null && (!pts.length || mi > pts[pts.length - 1][0] + 2)) { pts.push([mi, st.v === 'rain' ? r2(cv + off) : cv]); pts.live = true; }
       }
       if (!pts.length) return null;
-      return st.v === 'rain' ? pts : vyhlad(pts);
+      return st.v === 'rain' ? pts : vyhlad(pts, 30, st.v === 'gust');
     };
     const dayLabels = Array.from({ length: 7 }, (_, i) => DOW[addDays(model.A.p.s, i).getDay()]);
     const fo = { fine: true, days: 7, dayLabels, start: model.A.p.s, thin: st.v === 'wind' || st.v === 'gust', cap: V.cap, a: wkPts(model.A, !b), b: b ? wkPts(model.B, false) : null, zero: !!V.zero, dec: V.dec, sel: st.sel, aria: `${V.n}, ${periodLabel(model.A.p).t}` };
