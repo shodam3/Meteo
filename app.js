@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 142;
+const APP_VERSION = 143;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -271,7 +271,17 @@ function opravSrazky(list, path = '', bezVyrazeni = false) {
       if (f in m) m[f] = null; if (f in o) o[f] = null;
     }
   }
+  if (!souhrn) uvChyby(list);
   return list;
+}
+// chybový kód čidla UV: osamocená hodnota přesně 14,0, která se od sousedních měření liší o víc než 3, je neplatná (stejně jako v databázi)
+function uvChyby(list) {
+  const u = list.map(o => o && o.uvHigh);
+  u.forEach((x, i) => {
+    if (x !== 14) return;
+    const sous = [u[i - 1], u[i + 1]].filter(y => y != null);
+    if (sous.length && sous.every(y => Math.abs(x - y) > 3)) list[i].uvHigh = null;
+  });
 }
 // posun: [{ velicina: 'tlak', od: 'RRRR-MM-DD HH:MM', do: 'RRRR-MM-DD HH:MM', o: hPa, o2?: hPa, popis }] – soustavně posunutý tlak
 // (špatně nastavená stanice). S „o2“ se posun mění plynule od „o“ na začátku do „o2“ na konci úseku.
