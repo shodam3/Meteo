@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 143;
+const APP_VERSION = 144;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -2247,7 +2247,7 @@ function renderStatus() {
   if (cur && cur.epoch) {
     const age = Date.now() - cur.epoch * 1000, hm = String(cur.obsTimeLocal || '').slice(11, 16);
     if (age > 30 * 60e3) { warn = true; txt = `Stanice neposílá data od ${String(cur.obsTimeLocal || '').slice(0, 16)}.`; }
-    else txt = `Poslední měření ${hm}`;
+    else txt = `Poslední měření ${hm}` + (cur.zdroj === 'eco' ? ' · náhradní zdroj Ecowitt (Weather Underground neodpovídá)' : '');
   }
   if (!warn && s.dataset.note) txt = s.dataset.note;
   const t = today(), dt = `${DOWL[t.getDay()]} ${t.getDate()}. ${t.getMonth() + 1}. ${t.getFullYear()}`;
@@ -2262,24 +2262,41 @@ function setCoords(o) {
   const first = cfg.lat == null; cfg.lat = la; cfg.lon = lo; LS.set('meteo.cfg', cfg);
   return first;
 }
+// aktuální měření z Ecowittu ve tvaru měření WU (náhradní zdroj, když WU neodpoví)
+async function ecoAktualni() {
+  const x = await ecoGet('real_time', { call_back: 'outdoor,pressure,wind,solar_and_uvi,rainfall', wind_speed_unitid: 7, rainfall_unitid: 12, solar_irradiance_unitid: 16 });
+  const v = (a, b) => ecoVal((x[a] || {})[b]), te = v('outdoor', 'temperature'), hu = v('outdoor', 'humidity');
+  const ts = num(((x.outdoor || {}).temperature || {}).time);
+  if (te == null || ts == null) throw new Error('nevrátil aktuální měření');
+  const dt = new Date(ts * 1000), p2 = n => String(n).padStart(2, '0');
+  return {
+    zdroj: 'eco', epoch: ts, obsTimeLocal: `${ymd(dt)} ${p2(dt.getHours())}:${p2(dt.getMinutes())}:${p2(dt.getSeconds())}`,
+    humidity: hu, winddir: v('wind', 'wind_direction'), solarRadiation: v('solar_and_uvi', 'solar'), uv: v('solar_and_uvi', 'uvi'),
+    metric: { temp: te, pressure: mslp(v('pressure', 'absolute'), te, hu), precipTotal: v('rainfall', 'daily'), windSpeed: v('wind', 'wind_speed'), windGust: v('wind', 'wind_gust') }
+  };
+}
+// aktuální hodnoty: standardně z WU (tlak z Ecowittu); když WU neodpoví nebo má měření starší než 15 minut, vezmou se celé z Ecowittu
 async function loadCurrent() {
-  try {
-    const o = (await wuGet('observations/current'))[0];
-    if (o) {
-      if (ecoReady()) {
-        o.metric = o.metric || {}; o.metric.pressure = null;
-        try {
-          const x = await ecoGet('real_time', { call_back: 'outdoor,pressure' });
-          o.metric.pressure = mslp(ecoVal(x.pressure && x.pressure.absolute), ecoVal(x.outdoor && x.outdoor.temperature), ecoVal(x.outdoor && x.outdoor.humidity));
-        } catch (err) { note('Tlak z Ecowittu: ' + err.message); }
-      }
-      cur = o; renderCurrent();
-      // konec křivky dneška se posune k novému okamžitému měření
-      if (model && st.scale === 'day' && !st.cmp && dayDiff(today(), st.anchor) === 0) draw();
-      if (setCoords(o) && st.scale === 'day') refresh();
-    }
+  let o = null, chyba = '';
+  try { o = (await wuGet('observations/current'))[0] || null; if (!o) chyba = 'Weather Underground nevrátil aktuální měření.'; }
+  catch (err) { chyba = err.message; }
+  if (o && ecoReady()) {
+    o.metric = o.metric || {}; o.metric.pressure = null;
+    try {
+      const x = await ecoGet('real_time', { call_back: 'outdoor,pressure' });
+      o.metric.pressure = mslp(ecoVal(x.pressure && x.pressure.absolute), ecoVal(x.outdoor && x.outdoor.temperature), ecoVal(x.outdoor && x.outdoor.humidity));
+    } catch (err) { note('Tlak z Ecowittu: ' + err.message); }
   }
-  catch (err) { note(err.message); }
+  const stare = o && o.epoch && Date.now() - o.epoch * 1000 > 15 * 60e3;
+  if ((!o || stare) && ecoReady()) {
+    try { const e = await ecoAktualni(); if (!o || e.epoch > o.epoch) o = e; }
+    catch (err) { chyba = (chyba ? chyba + ' ' : '') + 'Ecowitt: ' + err.message; }
+  }
+  if (!o) { if (chyba) note(chyba); return; }
+  cur = o; renderCurrent();
+  // konec křivky dneška se posune k novému okamžitému měření
+  if (model && st.scale === 'day' && !st.cmp && dayDiff(today(), st.anchor) === 0) draw();
+  if (setCoords(o) && st.scale === 'day') refresh();
 }
 
 // ---------- panely (nastavení, výběr období); systémové tlačítko Zpět je zavře ----------
