@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 145;
+const APP_VERSION = 146;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -750,6 +750,7 @@ async function rain5load(d) {
     // doplněné hodnoty se v grafu dne vyznačí jako opravy a doplnění
     const op = Object.fromEntries(DOPL.filter(k => dopl[k].some(Boolean)).map(k => [k, dopl[k]]));
     if (Object.keys(op).length) fine.opr = op;
+    if (src === 'pc') fine.pc = true;
     const final = Date.now() > addDays(parseYmd(d), 1).getTime() + 3600e3;
     const res = { sv: 9, final, src, otisk: src === 'pet' ? petOt : undefined, fetchedAt: Date.now(), hours, ext, fine, sum: souhrnZObs(d, src === 'pc' ? pcPet(d, obs) : obs) };
     await idb.set(key, res);
@@ -1543,6 +1544,22 @@ function segments(pts, gap = 30) {
   if (cur.length) out.push(cur);
   return out;
 }
+// vyhlazení dat z meteoserveru v denním grafu: okno od t − pred do t + po minut, průměr nebo (max) nejvyšší hodnota
+function klouz(pts, pred, po, max = false) {
+  const out = []; let a = 0, b = 0, sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const t = pts[i][0];
+    while (b < pts.length && pts[b][0] <= t + po) sum += pts[b++][1];
+    while (pts[a][0] < t - pred) sum -= pts[a++][1];
+    let v;
+    if (max) { v = -Infinity; for (let j = a; j < b; j++) if (pts[j][1] > v) v = pts[j][1]; }
+    else v = Math.round(sum / (b - a) * 100) / 100;
+    out.push(pts[i][2] ? [t, v, 1] : [t, v]);
+  }
+  return out;
+}
+// teplota, rosný bod a tlak: 10 minut kolem bodu; vítr průměr a nárazy maximum za posledních 10 minut (jako na dlaždici)
+const KLOUZ_PC = { temp: [5, 5], dew: [5, 5], press: [5, 5], wind: [10, 0], gust: [10, 0, true] };
 // vyhlazení klouzavým průměrem přes 1 hodinu (±30 minut kolem bodu), u nárazů (max) nejvyšší hodnotou v tomto okně; příznak úpravy a živé měření zůstávají
 function vyhlad(pts, pul = 30, max = false) {
   const out = []; let a = 0, b = 0, sum = 0;
@@ -1843,6 +1860,7 @@ function chartOpts0(a, b) {
       if (!X || !X.fine) return null;
       const vv = X.fine.v[st.v] || [], pts = [], fl = (X.fine.opr || {})[st.v];
       ((st.v === 'press' && X.fine.tp) || X.fine.t).forEach((t, i) => { if (vv[i] != null) pts.push(fl && fl[i] ? [t, vv[i], 1] : [t, vv[i]]); });
+      if (X.fine.pc && KLOUZ_PC[st.v] && pts.length) pts.splice(0, pts.length, ...klouz(pts, ...KLOUZ_PC[st.v]));
       if (isToday && cur && String(cur.obsTimeLocal || '').startsWith(ymd(today()))) {
         const m = cur.metric || {}, cv = num({ temp: m.temp, dew: m.dewpt, hum: cur.humidity, press: m.pressure, wind: m.windSpeed, gust: m.windGust, solar: cur.solarRadiation, uv: cur.uv, rain: m.precipTotal }[st.v]);
         const ct = String(cur.obsTimeLocal).slice(11, 16).split(':').map(Number), mi = ct[0] * 60 + ct[1];
