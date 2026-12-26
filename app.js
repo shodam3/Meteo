@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = 144;
+const APP_VERSION = 145;
 // databáze nedostupná: jen dnešní den (dlaždice, graf dne a předpověď), bez přepínání období
 let bezDb = false;
 /* Meteostanice – grafy z Weather Underground, data se ukládají v telefonu a volitelně do soukromého repozitáře na GitHubu. */
@@ -56,7 +56,7 @@ const VARS = {
 };
 
 // ---------- nastavení a stav ----------
-let cfg = Object.assign({ station: '', wuKey: '', ghToken: '', ghRepo: 'meteo-data', ghOwner: '', ecoApp: '', ecoKey: '', ecoMac: '', ecoAlt: 500, ecoFrom: '2026-11-26' }, LS.get('meteo.cfg', {}));
+let cfg = Object.assign({ station: '', wuKey: '', ghToken: '', ghRepo: 'meteo-data', ghOwner: '', ecoApp: '', ecoKey: '', ecoMac: '', ecoAlt: 500, ecoFrom: '2026-11-26', pcUrl: '', pcKey: '' }, LS.get('meteo.cfg', {}));
 const saved = LS.get('meteo.view', {});
 const st = {
   scale: ['day', 'week', 'month', 'year', 'max'].includes(saved.scale) ? saved.scale : 'week',
@@ -224,7 +224,7 @@ async function ecoBackfill() {
 }
 // v podrobných datech dne nahradí tlak hodnotou z Ecowittu (nejbližší měření do 6 minut)
 async function ecoFine(d, res) {
-  if (!res || !res.fine || !ecoReady() || d < cfg.ecoFrom) return res;
+  if (!res || !res.fine || res.src === 'pc' || !ecoReady() || d < cfg.ecoFrom) return res;
   // tlak má vlastní časovou řadu z Ecowittu; jen v první den se před prvním měřením z Ecowittu ponechá tlak z WU
   const eco = await ecoDay(d);
   if (d === cfg.ecoFrom && !(eco && eco.t.length)) return res;
@@ -545,7 +545,10 @@ const POKRYTI = 0.90, MAX_VYPADEK = 30;
 const POKRYTI_OBDOBI = () => (dbIndex && dbIndex.pokryti_obdobi) || 0.90;
 const SUM_HLA = { temp: ['tempHigh', 'tempLow', 'tempAvg'], dew: ['dewptHigh', 'dewptLow', 'dewptAvg'], hum: ['humidityHigh', 'humidityLow', 'humidityAvg'],
   wind: ['windspeedHigh', 'windspeedLow', 'windspeedAvg'], gust: ['windgustHigh', 'windgustLow', 'windgustAvg'],
-  solar: ['solarRadiationHigh', 'solarRadiationHigh', 'solarRadiationHigh'], uv: ['uvHigh', 'uvHigh', 'uvHigh'] };
+  solar: ['solarRadiationHigh', 'solarRadiationLow', 'solarRadiationAvg'], uv: ['uvHigh', 'uvLow', 'uvAvg'] };
+// záření a UV z WU a z úložiště mají jen maxima za interval – nejnižší a průměrná hodnota se pak berou z maxim (jako dosud)
+const SUM_ZAL = { solarRadiationLow: 'solarRadiationHigh', solarRadiationAvg: 'solarRadiationHigh', uvLow: 'uvHigh', uvAvg: 'uvHigh' };
+const gSum = (r, f) => { const v = r.g(f); return v != null || !SUM_ZAL[f] || r.pc ? v : r.g(SUM_ZAL[f]); };
 // očekávaný počet pětiminutových měření v každé místní hodině dne (změny času); u dneška jen do doby před 10 minutami
 function ocekavano(d) {
   const a = parseYmd(d), b = addDays(a, 1), now = Date.now() - 600e3, hod = new Array(24).fill(0);
@@ -571,8 +574,8 @@ const konecDne = d => d === ymd(today()) ? Math.max(5, Math.floor((Date.now() - 
 function souhrnSkupiny(rows, o, d) {
   const z = {}, konec = d ? konecDne(d) : null;
   for (const [v, [ch, cl, ca]] of Object.entries(SUM_HLA)) {
-    const hi = rows.map(r => r.g(ch)).filter(x => x != null), lo = rows.map(r => r.g(cl)).filter(x => x != null), av = rows.map(r => r.g(ca)).filter(x => x != null);
-    const nu = neupl(z, v, av.length, o, rows.filter(r => r.g(ca) != null).map(r => r.mi), konec);
+    const hi = rows.map(r => gSum(r, ch)).filter(x => x != null), lo = rows.map(r => gSum(r, cl)).filter(x => x != null), av = rows.map(r => gSum(r, ca)).filter(x => x != null);
+    const nu = neupl(z, v, av.length, o, rows.filter(r => gSum(r, ca) != null).map(r => r.mi), konec);
     if (!hi.length && !lo.length && !av.length) { z[v] = [null, null, null]; continue; }
     const pr = av.length ? r2(av.reduce((a, b) => a + b, 0) / av.length) : null;
     z[v] = [hi.length ? r2(Math.max(...hi)) : null, lo.length ? r2(Math.min(...lo)) : null, !nu || v === 'wind' ? pr : null]; // vítr i z neúplných dat
@@ -620,7 +623,7 @@ function souhrnZObs(d, obs) {
   for (const o of obs) {
     const t = String(o.obsTimeLocal || ''); if (!t.startsWith(d)) continue;
     const mi = Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)); if (!(mi >= 0 && mi < 1440)) continue;
-    const m = o.metric || {}; rows.push({ mi, g: f => num(m[f] ?? o[f]), sv: svitMin(num(o.epoch) || (o.obsTimeUtc ? Date.parse(o.obsTimeUtc) / 1000 : Date.parse(t.slice(0, 19).replace(' ', 'T')) / 1000), num(o.solarRadiationHigh ?? m.solarRadiationHigh)) });
+    const m = o.metric || {}; rows.push({ mi, pc: !!o.pc, g: f => num(m[f] ?? o[f]), sv: svitMin(num(o.epoch) || (o.obsTimeUtc ? Date.parse(o.obsTimeUtc) / 1000 : Date.parse(t.slice(0, 19).replace(' ', 'T')) / 1000), num(o.solarRadiationHigh ?? m.solarRadiationHigh)) });
   }
   if (!rows.length) return null;
   rows.sort((a, b) => a.mi - b.mi);
@@ -664,16 +667,18 @@ function tlakSouhrn(d, res) {
   const by = Array.from({ length: 24 }, () => []), oh = new Set();
   T.forEach((t, i) => { if (P[i] == null) return; const h = Math.floor(t / 60); by[h].push(P[i]); if (fl && fl[i]) oh.add(h); });
   const byT = Array.from({ length: 24 }, () => []); T.forEach((t, i) => { if (P[i] != null) byT[Math.floor(t / 60)].push(t); });
-  const znac = (z, xs, o, op, ts, konec) => {
+  // u meteoserveru (záznam každých 16–32 s) se úplnost počítá z obsazených pětiminutových úseků jako u pětiminutových dat
+  const pocet = (xs, ts) => res.src === 'pc' ? new Set(ts.map(t => Math.floor(t / 5))).size : xs.length;
+  const znac = (z, xs, o, op, ts, konec, tsN) => {
     if (z.neupl) delete z.neupl.press; if (z.pocet) delete z.pocet.press; if (z.sur) delete z.sur.press; if (z.vypadek) delete z.vypadek.press;
-    const nu = neupl(z, 'press', xs.length, o, ts, konec), pr = xs.length ? r2(xs.reduce((a, b) => a + b, 0) / xs.length) : null;
+    const nu = neupl(z, 'press', pocet(xs, tsN || ts || []), o, ts, konec), pr = xs.length ? r2(xs.reduce((a, b) => a + b, 0) / xs.length) : null;
     z.press = xs.length ? [r2(Math.max(...xs)), r2(Math.min(...xs)), nu ? null : pr] : [null, null, null];
     if (nu && pr != null) z.sur = { ...(z.sur || {}), press: pr };
     if (op) z.opr = [...new Set([...(z.opr || []), 'press'])]; return z;
   };
   const kopie = z => ({ ...z, neupl: z.neupl ? { ...z.neupl } : undefined, pocet: z.pocet ? { ...z.pocet } : undefined, sur: z.sur ? { ...z.sur } : undefined, vypadek: z.vypadek ? { ...z.vypadek } : undefined });
   const cist = z => { for (const k of ['neupl', 'pocet', 'sur', 'vypadek']) if (!z[k] || !Object.keys(z[k]).length) delete z[k]; return z; };
-  const hours = res.sum.hours.map(z => cist(znac(kopie(z), by[z.h], oc[z.h], oh.has(z.h))));
+  const hours = res.sum.hours.map(z => cist(znac(kopie(z), by[z.h], oc[z.h], oh.has(z.h), undefined, undefined, byT[z.h])));
   const day = cist(znac(kopie(res.sum.day), by.flat(), oc.reduce((a, b) => a + b, 0), oh.size > 0, byT.flat(), konecDne(d)));
   if (!day.neupl) delete day.neupl;
   return { ...res, sum: { hours, day } };
@@ -684,7 +689,7 @@ async function rain5load(d) {
   // den z úložiště platí trvale; den z WU (dřív stažený nebo v úložišti ještě nebyl) se po čase zkusí vzít z úložiště
   const petOt = dbIndex && dbIndex.pet ? dbIndex.pet[d] : null;
   if (e && e.sv === 9 && (petOt ? e.src === 'pet' && e.otisk === petOt : e.src === 'fine') ) return e;
-  if (e && e.sv === 9 && !petOt && ( (e.final && !gh.ready()) || Date.now() - e.fetchedAt < (isToday ? 4 * 60e3 : e.final ? 6 * 3600e3 : STALE))) return e;
+  if (e && e.sv === 9 && !petOt && ( (e.final && !gh.ready()) || Date.now() - e.fetchedAt < (isToday ? (pcReady() ? 60e3 : 4 * 60e3) : e.final ? 6 * 3600e3 : STALE))) return e;
   setBusy(1);
   try {
     // u dneška bývá historie neúplná, proto se doplní měřeními za posledních 24 hodin
@@ -694,7 +699,12 @@ async function rain5load(d) {
     if (!isToday && petOt) { obs = await fineRepo(d, true); if (obs) src = 'pet'; }
     if (!isToday && src !== 'pet') { obs = await fineRepo(d); if (obs) src = 'fine'; }
     if (!isToday && obs == null) obs = await wuGet('history/all', { date: d.replace(/-/g, '') });
-    if (isToday) {
+    // dnešek přednostně z meteoserveru na domácím počítači (plné rozlišení); když neodpoví, z WU jako dosud
+    if (isToday && pcReady()) {
+      try { const p = await pcDnes(); if (p.radky.length) { obs = opravSrazky(pcObs(p)); src = 'pc'; } }
+      catch (err) { note('Meteoserver: ' + err.message); }
+    }
+    if (isToday && src !== 'pc') {
       let x = [];
       try { x = await wuGet('observations/all/1day'); } catch (err) { x = await wuGet('history/all', { date: d.replace(/-/g, '') }); }
       const seen = new Map(); for (const o of obs.concat(x)) { const t = String(o.obsTimeLocal || ''); if (t.startsWith(d)) seen.set(t, o); }
@@ -729,7 +739,7 @@ async function rain5load(d) {
     const DOPL = ['temp', 'dew', 'hum', 'press'], dopl = Object.fromEntries(DOPL.map(k => [k, []]));
     for (const o of obs) {
       const t = String(o.obsTimeLocal || ''); if (!t.startsWith(d)) continue;
-      const mi = Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)); if (!(mi >= 0 && mi < 1440)) continue;
+      const mi = Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)) + (src === 'pc' ? (Number(t.slice(17, 19)) || 0) / 60 : 0); if (!(mi >= 0 && mi < 1440)) continue;
       const m = o.metric || {}, g = f => num(m[f] ?? o[f]);
       fine.t.push(mi);
       for (const [k, fs] of Object.entries(FINE)) { let v = null; for (const f of fs) { v = g(f); if (v != null) break; } fine.v[k].push(v); }
@@ -741,7 +751,7 @@ async function rain5load(d) {
     const op = Object.fromEntries(DOPL.filter(k => dopl[k].some(Boolean)).map(k => [k, dopl[k]]));
     if (Object.keys(op).length) fine.opr = op;
     const final = Date.now() > addDays(parseYmd(d), 1).getTime() + 3600e3;
-    const res = { sv: 9, final, src, otisk: src === 'pet' ? petOt : undefined, fetchedAt: Date.now(), hours, ext, fine, sum: souhrnZObs(d, obs) };
+    const res = { sv: 9, final, src, otisk: src === 'pet' ? petOt : undefined, fetchedAt: Date.now(), hours, ext, fine, sum: souhrnZObs(d, src === 'pc' ? pcPet(d, obs) : obs) };
     await idb.set(key, res);
     return res;
   } catch (err) { note('Podrobná měření: ' + err.message); return e || null; }
@@ -2230,8 +2240,8 @@ function renderCurrent() {
   const m = cur.metric || {};
   const tiles = [
     ['Teplota', fmt(num(m.temp), 1), '°C', 'temp'], ['Vlhkost', fmt(num(cur.humidity), 0), '%', 'hum'],
-    ['Tlak', fmt(num(m.pressure), 1), 'hPa', 'press'], ['Srážky dnes', fmt(num(m.precipTotal), 1), 'mm', 'rain'],
-    ['Vítr', fmt(num(m.windSpeed), 1), 'km/h' + (num(cur.winddir) != null ? ' · ' + DIRS[Math.round(cur.winddir / 45) % 8] : ''), 'wind'],
+    ['Tlak', fmt(num(m.pressure), 1), 'hPa', 'press'], ['Srážky dnes', fmt(num(m.precipTotal), 1) + (num(m.precipRate) > 0 ? `<small class="ri"> ${fmt(num(m.precipRate), 1)}/h</small>` : ''), 'mm', 'rain'],
+    ['Vítr', fmt(num(m.windSpeed), 1), 'km/h' + (cur.klid ? ' · bezvětří' : num(cur.winddir) != null ? ' · ' + DIRS[Math.round(cur.winddir / 45) % 8] : ''), 'wind'],
     ['Nárazy', fmt(num(m.windGust), 1), 'km/h', 'gust'], ['Záření', fmt(num(cur.solarRadiation), 0), 'W/m²', 'solar'], ['UV', fmt(num(cur.uv), 1), '', 'uv']
   ];
 
@@ -2247,7 +2257,8 @@ function renderStatus() {
   if (cur && cur.epoch) {
     const age = Date.now() - cur.epoch * 1000, hm = String(cur.obsTimeLocal || '').slice(11, 16);
     if (age > 30 * 60e3) { warn = true; txt = `Stanice neposílá data od ${String(cur.obsTimeLocal || '').slice(0, 16)}.`; }
-    else txt = `Poslední měření ${hm}` + (cur.zdroj === 'eco' ? ' · náhradní zdroj Ecowitt (Weather Underground neodpovídá)' : '');
+    else txt = `Poslední měření ${hm}` + (cur.zdroj === 'pc' ? '' : pcReady() ? ` · náhradní zdroj ${cur.zdroj === 'eco' ? 'Ecowitt' : 'Weather Underground'} (meteoserver ${pcChyba || 'neodpovídá'})`
+      : cur.zdroj === 'eco' ? ' · náhradní zdroj Ecowitt (Weather Underground neodpovídá)' : '');
   }
   if (!warn && s.dataset.note) txt = s.dataset.note;
   const t = today(), dt = `${DOWL[t.getDay()]} ${t.getDate()}. ${t.getMonth() + 1}. ${t.getFullYear()}`;
@@ -2262,6 +2273,78 @@ function setCoords(o) {
   const first = cfg.lat == null; cfg.lat = la; cfg.lon = lo; LS.set('meteo.cfg', cfg);
   return first;
 }
+// ---------- meteoserver na domácím počítači (přes Tailscale Funnel, na počítači http://localhost:8081) ----------
+const pcReady = () => !!(cfg.pcUrl && cfg.pcKey);
+async function pcGet(path, params = {}) {
+  const q = new URLSearchParams(params).toString(), ac = new AbortController(), to = setTimeout(() => ac.abort(), 8000);
+  try {
+    const r = await fetch(cfg.pcUrl.replace(/\/+$/, '') + path + (q ? '?' + q : ''), { headers: { 'X-Klic': cfg.pcKey }, cache: 'no-store', signal: ac.signal });
+    if (r.status === 403) throw new Error('odmítl klíč pro čtení');
+    if (!r.ok) throw new Error('odpověděl chybou ' + r.status);
+    return await r.json();
+  } catch (err) { throw err.name === 'AbortError' ? new Error('neodpovídá') : err; }
+  finally { clearTimeout(to); }
+}
+// záznamy dneška; při dalším volání se stáhnou jen nové (od posledního času měření)
+let pcCache = { d: '', sloupce: null, radky: [] }, pcInflight = null;
+function pcDnes() {
+  if (pcInflight) return pcInflight;
+  pcInflight = (async () => {
+    const d = ymd(today());
+    if (pcCache.d !== d) pcCache = { d, sloupce: null, radky: [] };
+    const ie = pcCache.sloupce ? pcCache.sloupce.indexOf('epoch') : 1, posl = pcCache.radky.length ? pcCache.radky[pcCache.radky.length - 1][ie] : 0;
+    const x = await pcGet('/api/den', posl ? { d, od: posl } : { d });
+    if (!Array.isArray(x.radky) || !Array.isArray(x.sloupce)) throw new Error('vrátil neplatná data');
+    const je = x.sloupce.indexOf('epoch');
+    pcCache.sloupce = x.sloupce; pcCache.radky.push(...x.radky.filter(r => r[je] > posl));
+    return pcCache;
+  })().finally(() => { pcInflight = null; });
+  return pcInflight;
+}
+// záznamy z meteoserveru ve tvaru měření WU (každý záznam zvlášť, okamžité hodnoty)
+function pcObs(p, od = 0) {
+  const c = p.sloupce, i = n => c.indexOf(n);
+  const I = Object.fromEntries(['cas', 'epoch', 'teplota', 'vlhkost', 'rosny_bod', 'tlak_more', 'vitr', 'narazy', 'smer', 'zareni', 'uv', 'srazky_den', 'srazky_intenzita'].map(n => [n, i(n)]));
+  return p.radky.filter(r => r[I.epoch] > od).map(r => {
+    const g = n => I[n] < 0 ? null : num(r[I[n]]), t = g('teplota'), dw = g('rosny_bod'), h = g('vlhkost'), v = g('vitr'), n = g('narazy'), pr = g('tlak_more'), sm = g('smer'), z = g('zareni'), u = g('uv');
+    return { pc: true, obsTimeLocal: p.d + ' ' + r[I.cas], epoch: r[I.epoch] / 1000,
+      humidity: h, humidityHigh: h, humidityLow: h, humidityAvg: h, winddir: sm, winddirAvg: sm, solarRadiation: z, solarRadiationHigh: z, uv: u, uvHigh: u,
+      metric: { temp: t, tempHigh: t, tempLow: t, tempAvg: t, dewpt: dw, dewptHigh: dw, dewptLow: dw, dewptAvg: dw, windSpeed: v, windspeedHigh: v, windspeedLow: v, windspeedAvg: v,
+        windGust: n, windgustHigh: n, windgustLow: n, windgustAvg: n, pressure: pr, pressureMax: pr, pressureMin: pr, precipTotal: g('srazky_den'), precipRate: g('srazky_intenzita') } };
+  });
+}
+// pětiminutové skupiny záznamů pro souhrny dne (úplnost a svit jako u pětiminutových dat; maximum, minimum a průměr ze všech záznamů)
+function pcPet(d, obs) {
+  const sk = new Map(), t0 = parseYmd(d).getTime() / 1000;
+  for (const o of obs) { const t = o.obsTimeLocal, mi = Number(t.slice(11, 13)) * 60 + Number(t.slice(14, 16)), b = mi - mi % 5; if (!sk.has(b)) sk.set(b, []); sk.get(b).push(o); }
+  return [...sk.keys()].sort((a, b) => a - b).map(b => {
+    const os = sk.get(b), hod = f => os.map(o => num((o.metric || {})[f] ?? o[f])).filter(x => x != null);
+    const mx = f => { const v = hod(f); return v.length ? Math.max(...v) : null; }, mn = f => { const v = hod(f); return v.length ? Math.min(...v) : null; };
+    const pr = f => { const v = hod(f); return v.length ? v.reduce((a, x) => a + x, 0) / v.length : null; }, posl = f => { const v = hod(f); return v.length ? v[v.length - 1] : null; };
+    let sx = 0, cx = 0; for (const o of os) { const w = num((o.metric || {}).windspeedAvg), s0 = num(o.winddirAvg); if (w > 0 && s0 != null) { sx += w * Math.sin(s0 * Math.PI / 180); cx += w * Math.cos(s0 * Math.PI / 180); } }
+    return { pc: true, obsTimeLocal: `${d} ${pad(Math.floor(b / 60))}:${pad(b % 60)}:00`, epoch: t0 + (b + 2.5) * 60,
+      humidityHigh: mx('humidityHigh'), humidityLow: mn('humidityLow'), humidityAvg: pr('humidityAvg'), winddirAvg: sx || cx ? (Math.atan2(sx, cx) * 180 / Math.PI + 360) % 360 : null,
+      solarRadiationHigh: mx('solarRadiationHigh'), solarRadiationLow: mn('solarRadiationHigh'), solarRadiationAvg: pr('solarRadiationHigh'),
+      uvHigh: mx('uvHigh'), uvLow: mn('uvHigh'), uvAvg: pr('uvHigh'),
+      metric: { tempHigh: mx('tempHigh'), tempLow: mn('tempLow'), tempAvg: pr('tempAvg'), dewptHigh: mx('dewptHigh'), dewptLow: mn('dewptLow'), dewptAvg: pr('dewptAvg'),
+        windspeedHigh: mx('windspeedHigh'), windspeedLow: mn('windspeedLow'), windspeedAvg: pr('windspeedAvg'), windgustHigh: mx('windgustHigh'), windgustLow: mn('windgustLow'), windgustAvg: pr('windgustAvg'),
+        pressureMax: mx('pressureMax'), pressureMin: mn('pressureMin'), pressure: pr('pressure'), precipTotal: posl('precipTotal') } };
+  });
+}
+// aktuální hodnoty z meteoserveru: okamžité z posledního záznamu, vítr, nárazy, směr, záření a UV za posledních 10 minut
+async function pcAktualni() {
+  const p = await pcDnes(), ie = p.sloupce.indexOf('epoch'), posl = p.radky.length ? p.radky[p.radky.length - 1][ie] : 0;
+  if (!posl || Date.now() - posl > 5 * 60e3) throw new Error('nemá měření z posledních 5 minut');
+  const obs = opravSrazky(pcObs(p, posl - 10 * 60e3)), o = obs[obs.length - 1], m = o.metric;
+  const hod = f => obs.map(x => num((x.metric || {})[f] ?? x[f])).filter(x => x != null), pr = f => { const v = hod(f); return v.length ? v.reduce((a, x) => a + x, 0) / v.length : null; };
+  const g = hod('windGust'), vitr = pr('windSpeed');
+  let sx = 0, cx = 0; for (const x of obs) { const w = num(x.metric.windSpeed), s0 = num(x.winddir); if (w > 0 && s0 != null) { sx += w * Math.sin(s0 * Math.PI / 180); cx += w * Math.cos(s0 * Math.PI / 180); } }
+  const klid = vitr != null && Math.round(vitr * 10) === 0;
+  return { zdroj: 'pc', epoch: o.epoch, obsTimeLocal: o.obsTimeLocal, humidity: o.humidity, klid, winddir: klid || !(sx || cx) ? null : (Math.atan2(sx, cx) * 180 / Math.PI + 360) % 360,
+    solarRadiation: pr('solarRadiationHigh'), uv: pr('uvHigh'),
+    metric: { temp: m.temp, dewpt: m.dewpt, pressure: m.pressure, precipTotal: m.precipTotal, precipRate: m.precipRate, windSpeed: vitr, windGust: g.length ? Math.max(...g) : null } };
+}
+let pcChyba = '';
 // aktuální měření z Ecowittu ve tvaru měření WU (náhradní zdroj, když WU neodpoví)
 async function ecoAktualni() {
   const x = await ecoGet('real_time', { call_back: 'outdoor,pressure,wind,solar_and_uvi,rainfall', wind_speed_unitid: 7, rainfall_unitid: 12, solar_irradiance_unitid: 16 });
@@ -2277,6 +2360,13 @@ async function ecoAktualni() {
 }
 // aktuální hodnoty: standardně z WU (tlak z Ecowittu); když WU neodpoví nebo má měření starší než 15 minut, vezmou se celé z Ecowittu
 async function loadCurrent() {
+  if (pcReady()) {
+    try {
+      cur = await pcAktualni(); pcChyba = ''; renderCurrent();
+      if (model && st.scale === 'day' && !st.cmp && dayDiff(today(), st.anchor) === 0) draw();
+      return;
+    } catch (err) { pcChyba = err.message; }
+  }
   let o = null, chyba = '';
   try { o = (await wuGet('observations/current'))[0] || null; if (!o) chyba = 'Weather Underground nevrátil aktuální měření.'; }
   catch (err) { chyba = err.message; }
@@ -2539,6 +2629,7 @@ function bindUI() {
   // nastavení
   const open = () => {
     $('fEcoApp').value = cfg.ecoApp || ''; $('fEcoKey').value = cfg.ecoKey || ''; $('fEcoMac').value = cfg.ecoMac || ''; $('fEcoAlt').value = cfg.ecoAlt ?? 500;
+    $('fPcUrl').value = cfg.pcUrl || ''; $('fPcKey').value = cfg.pcKey || '';
     $('fStation').value = cfg.station; $('fWuKey').value = cfg.wuKey; $('fRepo').value = cfg.ghRepo || 'meteo-data'; $('fGhToken').value = cfg.ghToken;
     const q = LS.get('meteo.quota', { d: '', n: 0 });
     $('quota').textContent = `Dotazů na Weather Underground dnes: ${q.d === ymd(today()) ? q.n : 0} (bezpečný limit 1400).\nVerze aplikace: ${APP_VERSION}`;
@@ -2562,12 +2653,14 @@ function bindUI() {
     }
     const old = b.textContent; b.textContent = ok ? 'Zkopírováno' : 'Nepodařilo se'; setTimeout(() => { b.textContent = old; }, 1500);
   });
-  $('btnShow').onclick = () => { for (const id of ['fWuKey', 'fGhToken', 'fEcoApp', 'fEcoKey']) $(id).type = $(id).type === 'password' ? 'text' : 'password'; };
+  $('btnShow').onclick = () => { for (const id of ['fWuKey', 'fGhToken', 'fEcoApp', 'fEcoKey', 'fPcKey']) $(id).type = $(id).type === 'password' ? 'text' : 'password'; };
   $('btnSave').onclick = async () => {
     const msg = $('setMsg'); msg.className = 'msg'; msg.textContent = 'Ověřuji…';
     const stationChanged = cfg.station !== $('fStation').value.trim().toUpperCase();
     cfg = { ...cfg, station: $('fStation').value.trim().toUpperCase(), wuKey: $('fWuKey').value.trim(), ghRepo: $('fRepo').value.trim() || 'meteo-data', ghToken: $('fGhToken').value.trim(),
-      ecoApp: $('fEcoApp').value.trim(), ecoKey: $('fEcoKey').value.trim(), ecoMac: $('fEcoMac').value.trim().toUpperCase(), ecoAlt: Number(String($('fEcoAlt').value).replace(',', '.')) || 0 };
+      ecoApp: $('fEcoApp').value.trim(), ecoKey: $('fEcoKey').value.trim(), ecoMac: $('fEcoMac').value.trim().toUpperCase(), ecoAlt: Number(String($('fEcoAlt').value).replace(',', '.')) || 0,
+      pcUrl: $('fPcUrl').value.trim().replace(/\/+$/, ''), pcKey: $('fPcKey').value.trim() };
+    pcCache = { d: '', sloupce: null, radky: [] };
     if (!cfg.ghToken) cfg.ghOwner = '';
     LS.set('meteo.cfg', cfg);
     const lines = []; let ok = true;
@@ -2589,6 +2682,14 @@ function bindUI() {
         if (cur) { cur.metric = cur.metric || {}; cur.metric.pressure = v; }
       } catch (err) { ok = false; lines.push('✗ Ecowitt: ' + err.message); }
     }
+    if (pcReady()) {
+      try {
+        const p = await pcDnes(), ie = p.sloupce.indexOf('epoch'), posl = p.radky.length ? p.radky[p.radky.length - 1][ie] : 0;
+        if (!posl) throw new Error('zatím nemá dnešní měření');
+        const hm = new Date(posl).toTimeString().slice(0, 8);
+        lines.push(`✓ Meteoserver: dnes ${p.radky.length} záznamů, poslední v ${hm}.`);
+      } catch (err) { ok = false; lines.push('✗ Meteoserver: ' + err.message); }
+    } else if (cfg.pcUrl || cfg.pcKey) { ok = false; lines.push('✗ Meteoserver: vyplňte adresu i klíč pro čtení.'); }
     LS.set('meteo.cfg', cfg);
     if (stationChanged) { await idb.clear(); LS.del('meteo.hmode.hourly'); LS.del('meteo.hmode.daily'); }
     msg.textContent = lines.join('\n'); msg.className = 'msg ' + (ok ? 'ok' : 'bad');
@@ -2613,6 +2714,8 @@ function tick() {
 function start() {
   bindUI(); renderControls(); renderStatus();
   setInterval(() => { if (document.visibilityState === 'visible') tick(); }, 5 * 60e3);
+  // s meteoserverem se dlaždice obnovují každých 30 s (jen při otevřené aplikaci)
+  setInterval(() => { if (document.visibilityState === 'visible' && pcReady() && Date.now() - lastTick > 20e3) loadCurrent(); }, 30e3);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - lastTick > 4 * 60e3) tick(); });
   if (!cfg.station || !cfg.wuKey) {
     $('chart').innerHTML = '<div class="empty">Začněte zadáním ID stanice a klíče v nastavení (ozubené kolečko vpravo nahoře).</div>';

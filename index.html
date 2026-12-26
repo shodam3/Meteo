@@ -29,6 +29,7 @@ h1{margin:0;font-size:22px;font-weight:700}
 .tile .l{font-size:11px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile .v{font-size:16px;font-weight:700;white-space:nowrap}
 .tile .u{font-size:11px;color:var(--mu);white-space:nowrap}
+.tile .v small.ri{font-size:9px;font-weight:400;color:var(--mu)}
 .status{font-size:12px;color:var(--mu);min-height:16px}
 .sheet .panel>*{flex:none}
 .today{color:#C81E1E;font-weight:700}
@@ -207,6 +208,12 @@ legend{font-weight:700;font-size:14px;padding:0;float:left;width:100%;margin-bot
 <button class="btn dark" id="btnClose">Zpět ke grafům</button>
 </div>
 <fieldset>
+<legend>Meteoserver na domácím počítači (nepovinné)</legend>
+<p class="note" style="margin:0">Aktuální hodnoty a dnešek v plném rozlišení přímo ze stanice. Když počítač neodpoví, použije se Weather Underground a Ecowitt.</p>
+<label>Adresa<small>V telefonu adresa https://….ts.net, na počítači http://localhost:8081</small><input type="text" id="fPcUrl" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url"></label>
+<label>Klíč pro čtení<small>Položka klic_cteni v nastavení programu na počítači.</small><span class="keyrow"><input type="password" id="fPcKey" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-copy="fPcKey">Kopírovat</button></span></label>
+</fieldset>
+<fieldset>
 <legend>Weather Underground</legend>
 <label>ID stanice<small>Najdete ho na wunderground.com v části My Devices, např. IPRAHA123.</small><input type="text" id="fStation" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
 <label>Přístupový klíč (API Key)<small>wunderground.com → účet → API Keys</small><span class="keyrow"><input type="password" id="fWuKey" autocomplete="off" spellcheck="false"><button type="button" class="btn" data-copy="fWuKey">Kopírovat</button></span></label>
@@ -250,6 +257,6 @@ legend{font-weight:700;font-size:14px;padding:0;float:left;width:100%;margin-bot
 </div>
 </div>
 
-<script src="app.js?v=144"></script>
+<script src="app.js?v=145"></script>
 </body>
 </html>
